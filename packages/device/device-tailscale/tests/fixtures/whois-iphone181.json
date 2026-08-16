@@ -1,0 +1,28 @@
+{
+  "Node": {
+    "ID": 6741275776738751,
+    "StableID": "nGKcyEt8eu11CNTRL",
+    "Name": "iphone181.tail0665ac.ts.net.",
+    "User": 8549694271736660,
+    "Key": "nodekey:dbd1056a0cfb4b99875e38aa2dbbf7f1e3b48adf44c05f137d3bb9374ef0017a",
+    "KeyExpiry": "2026-10-07T04:55:09Z",
+    "DiscoKey": "discokey:b7ff30b1cfad18131659e439085cd3bca162c9dd906d0811eb3f9c7925da1a20",
+    "Addresses": ["100.112.1.123/32", "fd7a:115c:a1e0::4e01:191/128"],
+    "AllowedIPs": ["100.112.1.123/32", "fd7a:115c:a1e0::4e01:191/128"],
+    "Endpoints": ["62.216.203.118:36911", "..."],
+    "HomeDERP": 4,
+    "Hostinfo": { "OS": "iOS", "Hostname": "localhost", "Services": [] },
+    "Created": "2026-01-22T11:28:46.531346825Z",
+    "Cap": 142,
+    "Online": true,
+    "ComputedName": "iphone181",
+    "ComputedNameWithHost": "iphone181 (localhost)"
+  },
+  "UserProfile": {
+    "ID": 8549694271736660,
+    "LoginName": "tonicistoxic@gmail.com",
+    "DisplayName": "Tonic Wang",
+    "ProfilePicURL": "https://lh3.googleusercontent.com/..."
+  },
+  "CapMap": null
+}
