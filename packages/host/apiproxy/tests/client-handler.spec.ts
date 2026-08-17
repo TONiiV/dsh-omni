@@ -68,6 +68,8 @@ function scriptedApi(overrides: {
       history: r => ok(r, { events: [], hasMore: false }),
       prompt: r => ok(r, { messageId: 'message-1' as never }),
       interrupt: r => ok(r, { accepted: true as const }),
+      discoverModels: r => ok(r, { models: [] }),
+      testProvider: r => ok(r, { ok: true, detail: 'Responded: "OK"', durationMs: 1 }),
       ...overrides.subagents,
     },
     host: {

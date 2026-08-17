@@ -22,11 +22,25 @@ Each query sets `persistSession: false` and disables `AskUserQuestion`. It suppl
 
 The provider advertises no optional start-time capabilities and reports `inheritsParentContext: false`. Claude Code receives the standalone text task and the parent Session cwd, but not the parent conversation, persona, tool filter, depth policy, or structured-output contract. Every run has an independent SDK query, cancellation controller, CLI process, and non-persisted product session.
 
+## Catalogue and connection check
+
+The provider implements both optional interrogation capabilities of the shared seam. Each runs a throwaway task in a scratch workspace with tools denied and `persistSession` off, so a probe never touches a project and never appears in the user's own history.
+
+Claude Code publishes no catalogue — there is no list-models command and no SDK query for one — so `listModels()` is empirical: it runs the smallest possible turn against each entry of the configured `models` list and reads back what the product says it used, taking the resolved id and capacities from the result's per-model accounting. A candidate the account cannot serve fails its probe and is left out, which makes the reply an entitlement answer rather than a restatement of the configured list. **Every candidate costs one real turn**, so the configured list is the bound on what a refresh spends; an empty list disables discovery rather than guessing aliases.
+
+`checkConnection()` runs one such turn and reports the answer. A turn that completes without an answer is reported as a failure: that is what an installed but unauthenticated CLI produces, and reporting it as healthy is the one verdict an operator must not be shown.
+
+## Token usage
+
+The run result carries the child's token usage, summed from the SDK result message's per-model accounting. One Claude Code turn may bill several models — its own subagents, or a fallback after an overload — and the child pays for all of them, so the entries are summed rather than reduced to the headline model. Anthropic already reports uncached input separately from cache reads and cache creation, so unlike the Codex sibling these counts are disjoint on arrival and pass through unchanged. A result the strict success check then rejects still reports what it spent; a run the product disclosed no usage for omits the field rather than claiming zero.
+
 ## Configuration
 
 | Key | Default | Meaning |
 |---|---|---|
 | `env` | `{}` | Explicit SDK/CLI environment layered over the shared credential-scrubbed parent environment. |
+| `model` | — | Model every child requests: an alias (`opus`, `sonnet`, `fable`) or a full id (`claude-fable-5`). Omitted leaves the choice to the host's own Claude Code configuration. |
+| `models` | `[]` | Model ids a configuration surface may offer, in presentation order. `listModels()` probes each with one real turn and keeps those this account can serve. Empty disables discovery rather than guessing a list. |
 | `disposeGraceMs` | `3000` | Positive finite grace in milliseconds, no greater than [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md), between the shared process-tree owner's termination tiers; disposal then waits for whole-tree exit. |
 
 Production resolves `claude` from the subprocess execution world's credential-scrubbed `PATH`, with explicit `env` entries applied, and passes the resulting path to the SDK as `pathToClaudeCodeExecutable`. On Windows, a resolved `.cmd` or `.bat` path is carried as a quoted, per-spawn environment value that `cmd.exe /v:off` expands once, so valid path metacharacters remain data. The pinned SDK's fixed flags then occupy cmd's command tail and contain no cmd metacharacters; they are not ordinary Windows argv. Native settings and authentication remain authoritative. The plugin does not install another CLI, select a model, create a product home, log in, or probe an account. Credential-shaped ambient variables are removed before the explicit `env` overlay is applied, so an API key or token intended for the child must be supplied there. Non-credential endpoint variables such as `ANTHROPIC_BASE_URL`, along with ordinary ambient values such as `PATH` and `HOME`, remain inherited unless overridden.
@@ -93,6 +107,7 @@ Append-only: the new tool result follows the reusable parent request prefix.
 - **Product installation and account state remain native** — a missing or incompatible `claude`, configuration error, or authentication failure is surfaced as a startup or run error; the plugin provides no installer or login flow.
 - **The SDK platform CLI remains in the install closure** — production ignores it in favor of the host `claude`, but the current SDK optional dependency is still installed and supplies the keyless compatibility fixture. Removing that payload belongs to the separate product installation-closure follow-up.
 - **No human interaction path** — `AskUserQuestion` is disabled and other interactive callbacks are absent, so tasks requiring new approval or input fail instead of suspending.
-- **Final text only** — reasoning, intermediate messages, tool traffic, usage, stderr, and workspace diffs remain product-local.
+- **Final text and cost only** — reasoning, intermediate messages, tool traffic, stderr, and workspace diffs remain product-local; the run result carries the child's token usage but nothing else.
+- **Discovery is billed, uncached, and serial** — there is no catalogue to read, so each refresh runs one turn per configured candidate, one after another, with no caching or rate limiting in this package.
 - **No optional shared capabilities** — output schemas, child personas, tool filtering, and harness depth enforcement are rejected by the shared service for this provider.
 - **No wall-clock timeout or side-effect rollback** — the caller cancels long work, and files or external systems changed before cancellation are not restored.

@@ -13,7 +13,7 @@
 
 import { accessSync, constants, statSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SubagentCapabilities, SubagentResult, SubagentRun, SubagentStopReason } from './types.ts'
 
 /**
@@ -134,6 +134,14 @@ export interface RunResultSettlement {
   attempt: () => Promise<SubagentResult>
   /** Snapshot the provider exposes when cancellation or failure wins settlement. */
   collectOutput: () => ContentBlock[]
+  /**
+   * Usage the child had already accrued when cancellation or failure won
+   * settlement. Optional because not every product reports usage, but a
+   * provider that has one must supply it here as well as on its success path:
+   * an interrupted turn still bills the child's account, and reporting nothing
+   * would understate the run's real cost to zero.
+   */
+  collectUsage?: (() => TokenUsage | undefined) | undefined
   /** Whether local cancellation settled before the attempt's outcome is observed. */
   cancelled: () => boolean
   /** Diagnostic sink for a failure flattened to a stop reason; a throw from it is contained. */
@@ -154,21 +162,23 @@ export interface RunResultSettlement {
  * @returns the terminal result (never a rejection).
  */
 export async function settleRunResult(parts: RunResultSettlement): Promise<SubagentResult> {
+  const snapshot = (stopReason: SubagentStopReason): SubagentResult => {
+    const usage = parts.collectUsage?.()
+    return { output: parts.collectOutput(), stopReason, ...usage === undefined ? {} : { usage } }
+  }
   try {
     const result = await parts.attempt()
-    return parts.cancelled()
-      ? { output: parts.collectOutput(), stopReason: 'aborted' }
-      : result
+    return parts.cancelled() ? snapshot('aborted') : result
   } catch (error: unknown) {
     // Cover a rejection already queued when cancellation arrives.
-    if (parts.cancelled()) return { output: parts.collectOutput(), stopReason: 'aborted' }
+    if (parts.cancelled()) return snapshot('aborted')
     // Flatten post-publication transport failures while preserving diagnostics.
     try {
       parts.onError?.(toError(error), 'error')
     } catch {
       // The diagnostic sink cannot reject the run result.
     }
-    return { output: parts.collectOutput(), stopReason: 'error' }
+    return snapshot('error')
   } finally {
     parts.signal.removeEventListener('abort', parts.onAbort)
   }

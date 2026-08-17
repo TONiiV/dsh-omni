@@ -88,6 +88,10 @@ class ProtocolPeer {
   respond(requestFrame: JsonObject, result: unknown): void {
     this.send({ id: requestFrame.id, result })
   }
+
+  notify(method: string, params: JsonObject): void {
+    this.send({ method, params })
+  }
 }
 
 interface FakeChildOptions {
@@ -205,7 +209,7 @@ async function initializeWire(): Promise<{
     jsonrpc: '2.0',
     method: 'initialized',
   })
-  const starting = wire.startThread(process.cwd(), new AbortController().signal)
+  const starting = wire.startThread(process.cwd(), undefined, new AbortController().signal)
   const threadStart = await child.peer.nextMethod('thread/start')
   child.peer.respond(threadStart, { thread: { id: 'thread-1', ephemeral: true } })
   await starting
@@ -384,7 +388,7 @@ describe('CodexAppServerWire', () => {
     await initializing
     await child.peer.nextMethod('initialized')
 
-    const starting = wire.startThread('/workspace', new AbortController().signal)
+    const starting = wire.startThread('/workspace', undefined, new AbortController().signal)
     const threadStart = await child.peer.nextMethod('thread/start')
     expect(threadStart.params).toEqual({ cwd: '/workspace', ephemeral: true })
     child.peer.respond(threadStart, { thread: { id: 'thread-1', ephemeral: true } })
@@ -485,7 +489,7 @@ describe('CodexAppServerWire', () => {
       const child = fakeChild()
       const wire = new CodexAppServerWire(child.handle.stdout!, child.handle.stdin!)
       wire.start()
-      const pending = wire.startThread('/workspace', new AbortController().signal)
+      const pending = wire.startThread('/workspace', undefined, new AbortController().signal)
       const frame = await child.peer.nextMethod('thread/start')
       child.peer.respond(frame, { thread: { id: 'thread-1', ephemeral: false } })
       await expect(pending).rejects.toThrow('did not create an ephemeral thread')
@@ -840,6 +844,187 @@ describe('CodexAppServerWire', () => {
       wire.close()
       child.toChild.emit('error', new Error('late stdin close'))
     }
+  })
+
+  it('sends a configured model with thread/start and omits the key otherwise', async () => {
+    const child = fakeChild()
+    const wire = new CodexAppServerWire(child.handle.stdout!, child.handle.stdin!)
+    wire.start()
+    const initializing = wire.initialize(new AbortController().signal)
+    child.peer.respond(await child.peer.nextMethod('initialize'), { userAgent: 'codex-cli 0.147.0' })
+    await initializing
+    await child.peer.nextMethod('initialized')
+
+    const selected = wire.startThread('/workspace', 'gpt-5.4-mini', new AbortController().signal)
+    const withModel = await child.peer.nextMethod('thread/start')
+    expect(withModel.params).toEqual({ cwd: '/workspace', ephemeral: true, model: 'gpt-5.4-mini' })
+    child.peer.respond(withModel, { thread: { id: 'thread-1', ephemeral: true } })
+    await selected
+
+    // Absent means "whatever the host's own Codex config says", which is not
+    // the same request as sending an explicit null.
+    const defaulted = wire.startThread('/workspace', undefined, new AbortController().signal)
+    const withoutModel = await child.peer.nextMethod('thread/start')
+    expect(withoutModel.params).toEqual({ cwd: '/workspace', ephemeral: true })
+    child.peer.respond(withoutModel, { thread: { id: 'thread-1', ephemeral: true } })
+    await defaulted
+    wire.close()
+  })
+
+  it('reads the model catalogue across pages and refuses a cursor that never ends', async () => {
+    const child = fakeChild()
+    const wire = new CodexAppServerWire(child.handle.stdout!, child.handle.stdin!)
+    wire.start()
+    const initializing = wire.initialize(new AbortController().signal)
+    child.peer.respond(await child.peer.nextMethod('initialize'), { userAgent: 'codex-cli 0.147.0' })
+    await initializing
+    await child.peer.nextMethod('initialized')
+
+    const listing = wire.listModels(new AbortController().signal)
+    const first = await child.peer.nextMethod('model/list')
+    expect(first.params).toEqual({})
+    child.peer.respond(first, {
+      data: [
+        { id: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol' },
+        // A catalogue entry with no display name still belongs in a selector.
+        { id: 'gpt-5.4-mini' },
+      ],
+      nextCursor: 'page-2',
+    })
+    const second = await child.peer.nextMethod('model/list')
+    expect(second.params).toEqual({ cursor: 'page-2' })
+    child.peer.respond(second, { data: [{ id: 'gpt-5.5', displayName: 'GPT-5.5' }], nextCursor: null })
+    expect(await listing).toEqual([
+      { id: 'gpt-5.6-sol', name: 'GPT-5.6-Sol' },
+      { id: 'gpt-5.4-mini' },
+      { id: 'gpt-5.5', name: 'GPT-5.5' },
+    ])
+    wire.close()
+  })
+
+  it('refuses a catalogue that never stops paging instead of truncating it', async () => {
+    const child = fakeChild()
+    const wire = new CodexAppServerWire(child.handle.stdout!, child.handle.stdin!)
+    wire.start()
+    const initializing = wire.initialize(new AbortController().signal)
+    child.peer.respond(await child.peer.nextMethod('initialize'), { userAgent: 'codex-cli 0.147.0' })
+    await initializing
+    await child.peer.nextMethod('initialized')
+
+    const listing = wire.listModels(new AbortController().signal)
+    const failure = expect(listing).rejects.toThrow(/exceeded 32 pages/)
+    for (let page = 0; page < 32; page += 1) {
+      const request = await child.peer.nextMethod('model/list')
+      child.peer.respond(request, { data: [{ id: `m-${page}` }], nextCursor: `page-${page + 1}` })
+    }
+    await failure
+    wire.close()
+  })
+
+  it('reports a turn cost with disjoint input counts', async () => {
+    const { child, wire } = await initializeWire()
+    const turn = wire.runTurn(['hi'], new AbortController().signal)
+    const turnStart = await child.peer.nextMethod('turn/start')
+    child.peer.respond(turnStart, { turn: { id: 'turn-1' } })
+
+    // Codex nests cache reads inside inputTokens (measured on 0.147.0:
+    // totalTokens === inputTokens + outputTokens while cachedInputTokens was a
+    // large non-zero subset). The seam requires them disjoint, so 34435 billed
+    // input minus 21248 cached leaves 13187 genuinely uncached.
+    child.peer.notify('thread/tokenUsage/updated', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      tokenUsage: {
+        total: {
+          totalTokens: 34478,
+          inputTokens: 34435,
+          cachedInputTokens: 21248,
+          cacheWriteInputTokens: 0,
+          outputTokens: 43,
+          reasoningOutputTokens: 28,
+        },
+        last: {
+          totalTokens: 17251,
+          inputTokens: 17227,
+          cachedInputTokens: 16768,
+          cacheWriteInputTokens: 0,
+          outputTokens: 24,
+          reasoningOutputTokens: 16,
+        },
+        modelContextWindow: 258400,
+      },
+    })
+    child.peer.notify('item/completed', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', phase: 'final_answer', text: 'done' },
+    })
+    child.peer.notify('turn/completed', {
+      threadId: 'thread-1',
+      turn: { id: 'turn-1', status: 'completed' },
+    })
+
+    expect(await turn).toEqual({
+      output: [{ type: 'text', text: 'done' }],
+      stopReason: 'completed',
+      usage: {
+        inputTokens: 13187,
+        outputTokens: 43,
+        cacheReadTokens: 21248,
+        cacheWriteTokens: 0,
+        reasoningTokens: 28,
+      },
+    })
+    wire.close()
+  })
+
+  it('omits usage entirely when the app-server reported none', async () => {
+    const { child, wire } = await initializeWire()
+    const turn = wire.runTurn(['hi'], new AbortController().signal)
+    child.peer.respond(await child.peer.nextMethod('turn/start'), { turn: { id: 'turn-1' } })
+    child.peer.notify('item/completed', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', phase: 'final_answer', text: 'done' },
+    })
+    child.peer.notify('turn/completed', {
+      threadId: 'thread-1',
+      turn: { id: 'turn-1', status: 'completed' },
+    })
+    // A zero-token result would be a claim; absence is the truthful report.
+    expect(await turn).toEqual({ output: [{ type: 'text', text: 'done' }], stopReason: 'completed' })
+    wire.close()
+  })
+
+  it('ignores a usage update addressed to another thread', async () => {
+    const { child, wire } = await initializeWire()
+    const turn = wire.runTurn(['hi'], new AbortController().signal)
+    child.peer.respond(await child.peer.nextMethod('turn/start'), { turn: { id: 'turn-1' } })
+    child.peer.notify('thread/tokenUsage/updated', {
+      threadId: 'someone-elses-thread',
+      turnId: 'turn-9',
+      tokenUsage: {
+        total: {
+          totalTokens: 999, inputTokens: 999, cachedInputTokens: 0,
+          outputTokens: 0, reasoningOutputTokens: 0,
+        },
+        last: {
+          totalTokens: 999, inputTokens: 999, cachedInputTokens: 0,
+          outputTokens: 0, reasoningOutputTokens: 0,
+        },
+      },
+    })
+    child.peer.notify('item/completed', {
+      threadId: 'thread-1',
+      turnId: 'turn-1',
+      item: { type: 'agentMessage', phase: 'final_answer', text: 'done' },
+    })
+    child.peer.notify('turn/completed', {
+      threadId: 'thread-1',
+      turn: { id: 'turn-1', status: 'completed' },
+    })
+    expect(await turn).toEqual({ output: [{ type: 'text', text: 'done' }], stopReason: 'completed' })
+    wire.close()
   })
 })
 

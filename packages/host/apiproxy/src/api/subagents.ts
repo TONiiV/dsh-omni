@@ -7,6 +7,7 @@
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { DiscoveredModelView } from './llm.ts'
 import type { RpcRequest, RpcResponse } from './rpc.ts'
 import type { HistoryEntry, SessionProjectionsBlock } from './sessions.ts'
 
@@ -117,4 +118,48 @@ export interface SubagentsApi {
   interrupt(
     request: RpcRequest<Extract<SubagentAddress, { mode: 'continuable' }>>,
   ): Promise<RpcResponse<SubagentInterruptReceipt>>
+
+  /**
+   * Reads the models one registered subagent provider can currently serve.
+   *
+   * Unlike the child-scoped methods above, this addresses the provider itself
+   * and starts no delegation. A provider whose product publishes no catalogue
+   * answers empty, which a configuration surface renders as hand-entry rather
+   * than an error. Nothing is written: the reply is candidates, and only a
+   * later `settings.mutate` decides what a provider uses.
+   *
+   * Reading a catalogue may cost the provider's account real tokens — a
+   * product without a listing endpoint can only answer by probing — so this is
+   * an operator-initiated refresh, not something to poll.
+   */
+  discoverModels(
+    request: RpcRequest<{ provider: string }>,
+    signal?: AbortSignal,
+  ): Promise<RpcResponse<{ models: DiscoveredModelView[] }>>
+
+  /**
+   * Proves one registered subagent provider can run a real turn right now.
+   *
+   * The check runs a throwaway task in a scratch workspace with no tools or
+   * MCP servers wired in, so a verdict separates "this product runs and is
+   * authenticated" from workspace integration. A product failure is reported
+   * as `ok: false` with detail rather than as an RPC error; only an unknown
+   * provider, or one that cannot be probed at all, fails the call — reporting
+   * an unverifiable provider as healthy is the one answer a surface must never
+   * show. Costs one small turn against the provider's account.
+   */
+  testProvider(
+    request: RpcRequest<{ provider: string }>,
+    signal?: AbortSignal,
+  ): Promise<RpcResponse<SubagentProviderCheckView>>
+}
+
+/** Wire view of one {@link SubagentsApi.testProvider} verdict. */
+export interface SubagentProviderCheckView {
+  /** Whether the child ran and produced output. */
+  ok: boolean
+  /** Operator-facing outcome: an output excerpt when `ok`, the failure otherwise. */
+  detail: string
+  /** Wall-clock duration of the probe. */
+  durationMs: number
 }

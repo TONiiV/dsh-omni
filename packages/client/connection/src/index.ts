@@ -116,6 +116,15 @@ const PRIVILEGED_METHODS = new Set([
   'credentials.set',
   'credentials.unset',
   'llm.discoverModels',
+  // The subagent provider methods are pinned for a stronger reason than
+  // `llm.discoverModels`: they make the host SPAWN A LOCAL PRODUCT PROCESS
+  // (`codex`, `claude`) under its own account, and each probe spends that
+  // account's tokens. An anonymous LAN caller holding these would have both a
+  // process-start primitive and a way to burn the operator's quota. Reading a
+  // catalogue is not the cheap metadata read its LLM-side namesake is, because
+  // a product with no listing endpoint can only answer by running turns.
+  'subagent.discoverModels',
+  'subagent.testProvider',
 ])
 
 /**

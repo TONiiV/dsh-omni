@@ -35,7 +35,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
-import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, LlmDiscoveredModel, MessageId } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {
@@ -43,6 +43,7 @@ import type {
   ContinuableCreateSpec,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
+  SubagentConnectionCheck,
   SubagentProvider,
   SubagentRun,
   SubagentRunEndInfo,
@@ -76,6 +77,7 @@ export type {
   ContinuableCreateSpec,
   ResolvedSubagentStartRequest,
   SubagentCapabilities,
+  SubagentConnectionCheck,
   SubagentProvider,
   SubagentResult,
   SubagentRun,
@@ -399,6 +401,54 @@ export class SubagentRuntime extends Service {
    */
   list(): string[] {
     return [...this.providers.keys()]
+  }
+
+  /**
+   * Read the models one provider can currently serve.
+   *
+   * A registered provider without the optional `listModels` capability answers
+   * empty rather than throwing: "this product publishes no catalogue" is a
+   * normal state a configuration surface renders as hand-entry, not a fault.
+   * An unregistered name is a caller error and still throws. The list is
+   * advisory — a provider may accept an id it did not list.
+   * @param name - the provider to interrogate.
+   * @param signal - caller cancellation forwarded to the provider.
+   * @returns the discovered models, or an empty list.
+   */
+  async listProviderModels(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<readonly LlmDiscoveredModel[]> {
+    const provider = this.expectProvider(name)
+    if (provider.listModels === undefined) return []
+    return await provider.listModels(signal)
+  }
+
+  /**
+   * Prove one provider can run a real turn right now.
+   *
+   * Unlike {@link listProviderModels}, an absent capability throws: a
+   * configuration surface offering a check must not report health it never
+   * measured, and silently passing an unverifiable provider is exactly the
+   * false assurance the check exists to prevent.
+   * @param name - the provider to probe.
+   * @param signal - caller cancellation forwarded to the provider.
+   * @returns the probe verdict.
+   * @throws SubagentError with code `UNSUPPORTED_CAPABILITY` when the provider cannot be probed.
+   */
+  async checkProviderConnection(
+    name: string,
+    signal?: AbortSignal,
+  ): Promise<SubagentConnectionCheck> {
+    const provider = this.expectProvider(name)
+    if (provider.checkConnection === undefined) {
+      throw new SubagentError(
+        `subagent provider "${provider.name}" cannot be probed `
+        + '(no checkConnection capability)',
+        'UNSUPPORTED_CAPABILITY',
+      )
+    }
+    return await provider.checkConnection(signal)
   }
 
   /**

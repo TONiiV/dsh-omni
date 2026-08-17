@@ -2797,6 +2797,41 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
         }
         return Promise.resolve(ok(request, { accepted: true as const }))
       },
+
+      async discoverModels(request, signal) {
+        const { provider } = request.payload
+        try {
+          const models = await ctx.subagents.listProviderModels(provider, signal)
+          return ok(request, { models: models.map(model => ({ ...model })) })
+        } catch (error: unknown) {
+          // Like `llm.discoverModels`, every failure here is the operator's
+          // next move rather than a transport fault: an unregistered provider,
+          // an uninstalled product, or an account that cannot serve the
+          // configured candidates all end at "type the model id by hand".
+          return err(request, {
+            code: 'subagent-model-discovery-failed',
+            message: error instanceof Error ? error.message : String(error),
+            details: { provider },
+          })
+        }
+      },
+
+      async testProvider(request, signal) {
+        const { provider } = request.payload
+        try {
+          return ok(request, await ctx.subagents.checkProviderConnection(provider, signal))
+        } catch (error: unknown) {
+          // A product that ran and failed is already an `ok: false` verdict, so
+          // reaching here means the probe could not be attempted at all — an
+          // unregistered provider, or one with no check capability. That is not
+          // a verdict and must not be rendered as one.
+          return err(request, {
+            code: 'subagent-check-unavailable',
+            message: error instanceof Error ? error.message : String(error),
+            details: { provider },
+          })
+        }
+      },
     },
 
     workspace: {

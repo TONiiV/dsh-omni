@@ -158,10 +158,21 @@ describe('real @openai/codex 0.147.0 product', () => {
       parent: harness.parent,
       signal: new AbortController().signal,
     })
-    await expect(run.result).resolves.toEqual({
+    const settled = await run.result
+    expect(settled).toMatchObject({
       output: [{ type: 'text', text: sentinel }],
       stopReason: 'completed',
     })
+    // The real app-server reports the turn's cost through
+    // `thread/tokenUsage/updated`. The fixture model's exact counts are its own
+    // business, but the separation this package performs is not: cache reads
+    // are subtracted out of `inputTokens`, so no count may come back negative.
+    const usage = settled.usage
+    expect(usage).toBeDefined()
+    expect(usage!.outputTokens).toBeGreaterThan(0)
+    for (const count of Object.values(usage!)) {
+      expect(count).toBeGreaterThanOrEqual(0)
+    }
     await run.dispose()
 
     expect(fixture.requests).toHaveLength(1)
@@ -207,10 +218,11 @@ describe('real @openai/codex 0.147.0 product', () => {
       parent: harness.parent,
       signal: new AbortController().signal,
     })
-    await expect(run.result).resolves.toEqual({
-      output: [],
-      stopReason: 'error',
-    })
+    // A denied command still burned the turn that asked for it, so the failure
+    // path reports usage too rather than presenting the run as free.
+    const settled = await run.result
+    expect(settled).toMatchObject({ output: [], stopReason: 'error' })
+    expect(settled.usage?.outputTokens).toBeGreaterThan(0)
     await run.dispose()
 
     expect(existsSync(sideEffect)).toBe(false)

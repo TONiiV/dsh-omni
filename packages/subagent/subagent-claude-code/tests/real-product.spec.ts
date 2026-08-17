@@ -231,10 +231,21 @@ describe('real Claude Agent SDK 0.3.220 and its distributed Claude Code 2.1.220 
     expect(version.stdout.trim()).toBe('2.1.220 (Claude Code)')
 
     const run = await startRequest(harness, task)
-    await expect(run.result).resolves.toEqual({
+    const settled = await run.result
+    expect(settled).toMatchObject({
       output: [{ type: 'text', text: sentinel }],
       stopReason: 'completed',
     })
+    // The real SDK reports per-model accounting on its result message, so a
+    // completed run carries usage the parent can bill. Anthropic already
+    // separates uncached input from cache reads, so these counts arrive
+    // disjoint and pass through without subtraction.
+    const usage = settled.usage
+    expect(usage).toBeDefined()
+    expect(usage!.outputTokens).toBeGreaterThan(0)
+    for (const count of Object.values(usage!)) {
+      expect(count).toBeGreaterThanOrEqual(0)
+    }
     await run.dispose()
 
     const initMessage = observedSdkMessages.find(

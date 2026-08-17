@@ -2,6 +2,7 @@
 
 import { z } from 'zod'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import { discoveredModelViewSchema } from './llm.schema.ts'
 import type { RequestPayload, ResponseValue } from './rpc-map.ts'
 import type { Wire } from './rpc.schema.ts'
 import {
@@ -88,3 +89,20 @@ const messageIdSchema = z.string() as unknown as z.ZodType<MessageId>
 export const subagentPromptValueSchema = z.object({
   messageId: messageIdSchema,
 }) satisfies z.ZodType<Wire<ResponseValue<'subagent.prompt'>>>
+
+/** subagent.discoverModels and subagent.testProvider request payload. */
+export const subagentProviderRequestSchema = z.object({
+  provider: z.string().min(1),
+}) satisfies z.ZodType<Wire<RequestPayload<'subagent.discoverModels'>>>
+
+/** subagent.discoverModels response value. */
+export const subagentDiscoverModelsValueSchema = z.object({
+  models: z.array(discoveredModelViewSchema),
+}) satisfies z.ZodType<Wire<ResponseValue<'subagent.discoverModels'>>>
+
+/** subagent.testProvider response value. */
+export const subagentTestProviderValueSchema = z.object({
+  ok: z.boolean(),
+  detail: z.string(),
+  durationMs: z.number().int().nonnegative(),
+}) satisfies z.ZodType<Wire<ResponseValue<'subagent.testProvider'>>>

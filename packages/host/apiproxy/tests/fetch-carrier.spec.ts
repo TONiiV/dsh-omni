@@ -136,6 +136,15 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
       async interrupt(request) {
         return { rpcId: request.rpcId, result: { ok: true, value: { accepted: true as const } } }
       },
+      async discoverModels(request) {
+        return { rpcId: request.rpcId, result: { ok: true, value: { models: [] } } }
+      },
+      async testProvider(request) {
+        return {
+          rpcId: request.rpcId,
+          result: { ok: true, value: { ok: true, detail: 'Responded: "OK"', durationMs: 1 } },
+        }
+      },
     },
     host: {
       async describe(request) {

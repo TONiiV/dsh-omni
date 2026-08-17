@@ -2081,19 +2081,35 @@ Source: [`packages/subagent/subagent-acp/src/index.ts:27`](../packages/subagent/
 Requires: `subagents` · `subprocess`
 
 ```ts config-catalog
-/** Deployment-owned environment and process-release bound. */
+/** Deployment-owned environment, model, and process-release bound. */
 export interface Config {
   /**
    * Explicit environment entries layered over the subprocess seam's
    * credential-scrubbed parent environment.
    */
   env?: Record<string, string>
+  /**
+   * Model every child requests: an alias (`opus`, `sonnet`, `fable`) or a full
+   * id (`claude-fable-5`). Omitted leaves the choice to the host's own Claude
+   * Code configuration.
+   */
+  model?: string
+  /**
+   * Model ids a configuration surface may offer, in the order to present them.
+   *
+   * Claude Code publishes no catalogue, so this list is the only thing
+   * discovery has to work from: `listModels()` runs one real turn per entry and
+   * keeps the ones this account can actually serve. Leaving it empty disables
+   * discovery rather than guessing a list, because a guessed alias that the
+   * account cannot use would put a failing choice in front of the operator.
+   */
+  models?: string[]
   /** Grace in milliseconds for Claude Code process-tree termination. */
   disposeGraceMs?: number
 }
 ```
 
-Source: [`packages/subagent/subagent-claude-code/src/index.ts:32`](../packages/subagent/subagent-claude-code/src/index.ts)
+Source: [`packages/subagent/subagent-claude-code/src/index.ts:37`](../packages/subagent/subagent-claude-code/src/index.ts)
 
 <a id="deepseek-aidsh-subagent-codex"></a>
 
@@ -2102,19 +2118,29 @@ Source: [`packages/subagent/subagent-claude-code/src/index.ts:32`](../packages/s
 Requires: `subagents` · `subprocess`
 
 ```ts config-catalog
-/** Deployment-owned environment and process-release bound. */
+/** Deployment-owned environment, model, and process-release bound. */
 export interface Config {
   /**
    * Explicit environment entries layered over the subprocess seam's
    * credential-scrubbed parent environment.
    */
   env?: Record<string, string>
+  /**
+   * Model id every child thread requests. Omitted leaves the choice to the
+   * host's own Codex configuration, which is the right default for a
+   * deployment that has already configured `~/.codex/config.toml`.
+   *
+   * The app-server accepts an unrecognized id without complaint, so a typo
+   * surfaces as a failed turn rather than a load error. Confirm a value
+   * against the provider's `listModels()` before setting it.
+   */
+  model?: string
   /** Grace in milliseconds for app-server process-tree termination. */
   disposeGraceMs?: number
 }
 ```
 
-Source: [`packages/subagent/subagent-codex/src/index.ts:30`](../packages/subagent/subagent-codex/src/index.ts)
+Source: [`packages/subagent/subagent-codex/src/index.ts:37`](../packages/subagent/subagent-codex/src/index.ts)
 
 <a id="deepseek-aidsh-subagent-dsh-sdk"></a>
 

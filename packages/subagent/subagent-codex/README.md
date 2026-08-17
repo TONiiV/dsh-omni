@@ -18,14 +18,27 @@ Local cancellation wins the result race and maps to `aborted`. A failed turn who
 
 The provider advertises no optional start-time capabilities and reports `inheritsParentContext: false`. Codex receives the standalone text task and the parent Session cwd, but not the parent conversation, persona, tool filter, depth policy, or structured-output contract. The ephemeral Codex thread id and turn id stay private to this run and are never persisted in the parent Session.
 
+## Catalogue and connection check
+
+The provider implements both optional interrogation capabilities of the shared seam, each starting and disposing its own app-server process in a temp directory so neither touches a workspace or a delegation.
+
+`listModels()` answers `model/list` over the same `initialize`/`initialized` handshake a run uses — no `experimentalApi` capability is involved — and follows the reply's cursor. Hidden entries are left to the server's own default rather than requested, so a model the product declined to advertise never reaches a selector. A catalogue that keeps paging past 32 pages fails rather than returning a silently truncated list. Reading the catalogue creates no thread and submits no turn, so it costs only process startup.
+
+`checkConnection()` submits one trivial task in a throwaway workspace and reports the answer. A turn that completes without an answer is reported as a failure: that is what an installed but unauthenticated CLI produces, and reporting it as healthy is the one verdict an operator must not be shown. A product failure becomes `ok: false` with detail rather than a rejection.
+
+## Token usage
+
+The run result carries the ephemeral thread's cumulative usage, taken from `thread/tokenUsage/updated`. Codex nests cache reads inside its `inputTokens` — two real turns on 0.147.0 both satisfied `totalTokens === inputTokens + outputTokens` while `cachedInputTokens` was a large non-zero subset — so the counts are separated before they reach the seam's disjoint `TokenUsage`. A cancelled or failed run reports what it had already spent; a run the app-server never reported usage for omits the field rather than claiming zero.
+
 ## Configuration
 
 | Key | Default | Meaning |
 |---|---|---|
 | `env` | `{}` | Explicit child environment layered over the subprocess seam's credential-scrubbed parent environment. |
+| `model` | — | Model id sent with every `thread/start`. Omitted leaves the choice to the host's own Codex configuration. The app-server accepts an unrecognized id without complaint, so a typo surfaces as a failed turn rather than a load error; confirm a value against `listModels()` first. |
 | `disposeGraceMs` | `3000` | Positive finite grace in milliseconds, no greater than [`MAX_TIMER_DELAY_MS`](../../util/timeout/README.md), between the shared process-tree owner's termination tiers; disposal then waits for whole-tree exit. |
 
-Production resolves `codex` from `PATH` and uses the host's native Codex configuration and authentication. The plugin does not install Codex, select a model, create `CODEX_HOME`, log in, or probe a version. Credential-shaped ambient variables are removed by the subprocess seam, so an API key intended for the child must be supplied explicitly in `env`; ordinary ambient values such as `PATH` and `HOME` remain available unless overridden.
+Production resolves `codex` from `PATH` and uses the host's native Codex configuration and authentication. The plugin does not install Codex, create `CODEX_HOME`, log in, or probe a version. Credential-shaped ambient variables are removed by the subprocess seam, so an API key intended for the child must be supplied explicitly in `env`; ordinary ambient values such as `PATH` and `HOME` remain available unless overridden.
 
 Shipped profiles load this provider once on the host and start no Codex process until a tool call. Full Agent Presets carry the tool row below with `disabled: true`; copy a preset and remove that field to expose `subagent_codex` only to agents composed from the copy. A custom host composition can still use both rows directly.
 
@@ -86,6 +99,7 @@ Append-only: the new tool result follows the reusable parent request prefix.
 - **Host-managed product installation and account state** — a missing or incompatible `codex`, configuration error, or authentication failure is surfaced as a startup or run error; the plugin provides no installer, login flow, or runtime version gate.
 - **Compatibility is pinned by development evidence** — upgrading from the verified 0.147.0 protocol baseline requires regenerating upstream schema evidence and rerunning handshake, answer-selection, approval, cancellation, keyless real-product, and credentialed DeepSeek nonce tests.
 - **No human approval path** — known unattended approval requests are denied and unknown server requests fail closed; deployments cannot configure an allow policy through this package.
-- **Final text only** — reasoning, commentary, intermediate messages, tool traffic, usage, stderr, and workspace diffs remain product-local.
+- **Final text and cost only** — reasoning, commentary, intermediate messages, tool traffic, stderr, and workspace diffs remain product-local; the run result carries the thread's token usage but nothing else.
+- **A connection check and a catalogue read each start a process** — neither is cached or rate-limited here, and `checkConnection()` spends one real turn against the host's Codex account every time it is called.
 - **No optional shared capabilities** — output schemas, child personas, tool filtering, and harness depth enforcement are rejected by the shared service for this provider.
 - **No wall-clock timeout or side-effect rollback** — the caller cancels long work, and files or external systems changed before cancellation are not restored.
