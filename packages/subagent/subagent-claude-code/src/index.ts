@@ -75,6 +75,9 @@ class ClaudeCodeProvider implements SubagentProvider {
   readonly name = 'claude-code'
   readonly capabilities: SubagentCapabilities = NO_START_CAPABILITIES
   readonly inheritsParentContext = false
+  // Claude Code publishes no catalogue; discovery runs one real turn
+  // per configured candidate.
+  readonly modelDiscovery = 'probe' as const
 
   constructor(
     private readonly ctx: Context,

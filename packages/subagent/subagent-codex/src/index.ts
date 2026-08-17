@@ -66,6 +66,8 @@ class CodexProvider implements SubagentProvider {
   readonly name = 'codex'
   readonly capabilities: SubagentCapabilities = NO_START_CAPABILITIES
   readonly inheritsParentContext = false
+  // `model/list` is a real catalogue read: no thread, no turn, no cost.
+  readonly modelDiscovery = 'catalogue' as const
 
   constructor(
     private readonly ctx: Context,

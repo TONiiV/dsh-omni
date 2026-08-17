@@ -2520,6 +2520,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         messageId: `fixture-message-${request.payload.childSessionId}` as never,
       })),
       interrupt: request => Promise.resolve(ok(request, { accepted: true as const })),
+      providers: request => Promise.resolve(ok(request, { providers: [] })),
       discoverModels: request => Promise.resolve(ok(request, { models: [] })),
       testProvider: request => Promise.resolve(ok(request, {
         ok: true, detail: 'Responded: "OK"', durationMs: 1,
@@ -3093,6 +3094,7 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'session.attachment': return this.api.sessions.attachment(request)
       case 'session.updateQueue': return this.api.sessions.updateQueue(request)
       case 'session.cancel': return this.api.sessions.cancel(request)
+      case 'subagent.providers': return this.api.subagents.providers(request)
       case 'subagent.list': return this.api.subagents.list(request)
       case 'subagent.history': return this.api.subagents.history(request)
       case 'subagent.prompt': return this.api.subagents.prompt(request, signal)

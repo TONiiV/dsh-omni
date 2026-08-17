@@ -68,6 +68,7 @@ import {
   subagentPromptValueSchema,
   subagentDiscoverModelsValueSchema,
   subagentTestProviderValueSchema,
+  subagentProvidersValueSchema,
 } from '../api/subagents.schema.ts'
 
 /**
@@ -102,6 +103,7 @@ export interface IApiClient {
     cancel(payload: RequestPayload<'session.cancel'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'session.cancel'>>>
   }
   subagents: {
+    providers(payload: RequestPayload<'subagent.providers'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.providers'>>>
     list(payload: RequestPayload<'subagent.list'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.list'>>>
     history(payload: RequestPayload<'subagent.history'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.history'>>>
     prompt(payload: RequestPayload<'subagent.prompt'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.prompt'>>>
@@ -186,6 +188,7 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'session.attachment': sessionAttachmentValueSchema,
   'session.updateQueue': sessionUpdateQueueValueSchema,
   'session.cancel': sessionCancelValueSchema,
+  'subagent.providers': subagentProvidersValueSchema,
   'subagent.list': subagentListValueSchema,
   'subagent.history': subagentHistoryValueSchema,
   'subagent.prompt': subagentPromptValueSchema,
@@ -431,6 +434,7 @@ export abstract class AbstractApiClient implements IApiClient {
   }
 
   readonly subagents: IApiClient['subagents'] = {
+    providers: (payload, signal) => this.callUnary('subagent.providers', payload, signal),
     list: (payload, signal) => this.callUnary('subagent.list', payload, signal),
     history: (payload, signal) => this.callUnary('subagent.history', payload, signal),
     prompt: (payload, signal) => this.callUnary('subagent.prompt', payload, signal),

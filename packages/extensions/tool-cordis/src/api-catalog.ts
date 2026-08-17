@@ -4132,7 +4132,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SubagentProvider',
-    declaration: 'export interface SubagentProvider {\n    readonly name: string;\n    readonly capabilities: SubagentCapabilities;\n    readonly inheritsParentContext: boolean;\n    start(request: ResolvedSubagentStartRequest): Promise<SubagentRun>;\n    prepareContinuable?(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>;\n    listModels?(signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]>;\n    checkConnection?(signal?: AbortSignal): Promise<SubagentConnectionCheck>;\n}',
+    declaration: 'export interface SubagentProvider {\n    readonly name: string;\n    readonly capabilities: SubagentCapabilities;\n    readonly inheritsParentContext: boolean;\n    start(request: ResolvedSubagentStartRequest): Promise<SubagentRun>;\n    prepareContinuable?(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>;\n    listModels?(signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]>;\n    readonly modelDiscovery?: \'catalogue\' | \'probe\';\n    checkConnection?(signal?: AbortSignal): Promise<SubagentConnectionCheck>;\n}',
   },
   {
     name: 'SubagentReportDelivery',

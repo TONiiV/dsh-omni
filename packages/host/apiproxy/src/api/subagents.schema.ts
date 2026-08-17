@@ -106,3 +106,20 @@ export const subagentTestProviderValueSchema = z.object({
   detail: z.string(),
   durationMs: z.number().int().nonnegative(),
 }) satisfies z.ZodType<Wire<ResponseValue<'subagent.testProvider'>>>
+
+/** subagent.providers request payload. */
+export const subagentProvidersRequestSchema = z.object({}) satisfies z.ZodType<Wire<RequestPayload<'subagent.providers'>>>
+
+/** SubagentProviderView row of subagent.providers. */
+const subagentProviderViewSchema = z.object({
+  provider: z.string().min(1),
+  inheritsParentContext: z.boolean(),
+  canListModels: z.boolean(),
+  canCheckConnection: z.boolean(),
+  modelDiscovery: z.union([z.literal('catalogue'), z.literal('probe'), z.literal('none')]),
+})
+
+/** subagent.providers response value. */
+export const subagentProvidersValueSchema = z.object({
+  providers: z.array(subagentProviderViewSchema),
+}) satisfies z.ZodType<Wire<ResponseValue<'subagent.providers'>>>

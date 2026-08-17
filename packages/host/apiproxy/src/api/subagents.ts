@@ -120,6 +120,19 @@ export interface SubagentsApi {
   ): Promise<RpcResponse<SubagentInterruptReceipt>>
 
   /**
+   * Lists the registered subagent providers in registration order.
+   *
+   * This is the provider roster, not {@link list}'s child catalog: it answers
+   * "what can this deployment delegate to", which a configuration surface needs
+   * before it can offer either action below. Carrying only names and capability
+   * flags, it spawns nothing and discloses no endpoint or credential state, so
+   * it stays unprivileged for the same reason `llm.providers` does.
+   */
+  providers(
+    request: RpcRequest<Record<string, never>>,
+  ): Promise<RpcResponse<{ providers: SubagentProviderView[] }>>
+
+  /**
    * Reads the models one registered subagent provider can currently serve.
    *
    * Unlike the child-scoped methods above, this addresses the provider itself
@@ -152,6 +165,34 @@ export interface SubagentsApi {
     request: RpcRequest<{ provider: string }>,
     signal?: AbortSignal,
   ): Promise<RpcResponse<SubagentProviderCheckView>>
+}
+
+/** Wire view of one registered subagent provider. */
+export interface SubagentProviderView {
+  /** Registry name passed to the two provider-scoped methods. */
+  provider: string
+  /** Whether the child sees the parent's completed-turn prefix. */
+  inheritsParentContext: boolean
+  /**
+   * Whether this provider implements model discovery. False means its product
+   * publishes no catalogue, so a surface offers hand-entry instead of a
+   * refresh — not that discovery failed.
+   */
+  canListModels: boolean
+  /**
+   * Whether this provider can be probed. False means a surface must offer no
+   * check at all rather than one that cannot produce a verdict.
+   */
+  canCheckConnection: boolean
+  /**
+   * How a model read answers: `catalogue` costs nothing, `probe` runs one real
+   * task per configured candidate. `none` when the provider cannot list at all.
+   *
+   * A surface needs this to warn honestly — a free catalogue read and a billed
+   * one are indistinguishable from {@link canListModels} alone, and warning
+   * about a cost that does not exist trains the user to dismiss the warning.
+   */
+  modelDiscovery: 'catalogue' | 'probe' | 'none'
 }
 
 /** Wire view of one {@link SubagentsApi.testProvider} verdict. */
