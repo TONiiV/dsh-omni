@@ -8,11 +8,21 @@
  */
 
 import type { Readable, Writable } from 'node:stream'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, LlmDiscoveredModel, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { JsonRpcLineTransport } from '@deepseek-ai/dsh-sdk-protocol'
 
 type JsonObject = Record<string, unknown>
+
+/**
+ * Pages `model/list` may return before the walk is abandoned. `ModelListParams`
+ * is cursor-paginated, so a server that keeps handing back a fresh cursor would
+ * otherwise loop forever. This is a runaway backstop, not a catalogue size
+ * limit: reaching it throws rather than returning a silently truncated list,
+ * because a partial catalogue presented as complete is what would actually
+ * mislead an operator picking a model.
+ */
+const MAX_MODEL_LIST_PAGES = 32
 
 function object(value: unknown, label: string): JsonObject {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -36,6 +46,46 @@ function unattendedDecision(params: JsonObject): 'cancel' | 'decline' {
     if (available.includes('decline')) return 'decline'
   }
   throw new Error('subagent-codex: app-server offered no unattended approval decision')
+}
+
+/** A required non-negative integer count of a `TokenUsageBreakdown`. */
+function count(value: unknown, label: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new Error(`subagent-codex: app-server returned invalid ${label}`)
+  }
+  return value
+}
+
+/**
+ * Convert one `TokenUsageBreakdown` to the seam's disjoint {@link TokenUsage}.
+ *
+ * Codex nests cache reads inside `inputTokens`: two real turns on 0.147.0 both
+ * satisfied `totalTokens === inputTokens + outputTokens` while
+ * `cachedInputTokens` was a large non-zero subset, so the counts are NOT
+ * disjoint as they arrive. `cacheWriteInputTokens` is assumed nested the same
+ * way, which keeps `dsh` billed input (the sum of the three) equal to the
+ * product's own `inputTokens`; it read 0 in every observed turn, so the nesting
+ * could not be measured directly and the subtraction clamps at zero instead of
+ * going negative if that assumption is ever wrong.
+ *
+ * `reasoningOutputTokens` stays a subset of `outputTokens`, matching how the
+ * seam's other adapters report reasoning.
+ * @param breakdown - one product-reported breakdown.
+ * @returns the same call expressed with disjoint input counts.
+ */
+function tokenUsageFrom(breakdown: JsonObject): TokenUsage {
+  const inputTokens = count(breakdown.inputTokens, 'token usage inputTokens')
+  const cacheReadTokens = count(breakdown.cachedInputTokens, 'token usage cachedInputTokens')
+  const cacheWriteTokens = breakdown.cacheWriteInputTokens === undefined
+    ? 0
+    : count(breakdown.cacheWriteInputTokens, 'token usage cacheWriteInputTokens')
+  return {
+    inputTokens: Math.max(0, inputTokens - cacheReadTokens - cacheWriteTokens),
+    outputTokens: count(breakdown.outputTokens, 'token usage outputTokens'),
+    cacheReadTokens,
+    cacheWriteTokens,
+    reasoningTokens: count(breakdown.reasoningOutputTokens, 'token usage reasoningOutputTokens'),
+  }
 }
 
 function isContextWindowExceeded(turn: JsonObject): boolean {
@@ -93,6 +143,7 @@ export class CodexAppServerWire {
   }> = []
   private lastFinalAnswer: string | undefined
   private lastUnphasedAnswer: string | undefined
+  private threadUsage: TokenUsage | undefined
   private closed = false
 
   constructor(
@@ -146,14 +197,56 @@ export class CodexAppServerWire {
   }
 
   /**
+   * Read the catalogue this installation can serve.
+   *
+   * Reachable under the plain handshake above — the method needs no
+   * `experimentalApi` capability. Hidden entries are left to the server's own
+   * default rather than requested, so a model the product chose not to
+   * advertise does not reach a selector through this path.
+   * @param signal - caller cancellation.
+   * @returns every advertised model, in the order the app-server lists them.
+   * @throws Error when the catalogue outgrows {@link MAX_MODEL_LIST_PAGES} pages.
+   */
+  async listModels(signal: AbortSignal): Promise<readonly LlmDiscoveredModel[]> {
+    const models: LlmDiscoveredModel[] = []
+    let cursor: string | undefined
+    for (let page = 0; page < MAX_MODEL_LIST_PAGES; page += 1) {
+      const response = object(await this.guarded(this.transport.request('model/list', {
+        ...cursor === undefined ? {} : { cursor },
+      }, signal), signal), 'model/list response')
+      const data = response.data
+      if (!Array.isArray(data)) {
+        throw new Error('subagent-codex: app-server returned invalid model/list data')
+      }
+      for (const entry of data) {
+        const model = object(entry, 'model/list entry')
+        const id = string(model.id, 'model/list entry id')
+        const displayName = typeof model.displayName === 'string' && model.displayName.length > 0
+          ? model.displayName
+          : undefined
+        models.push({ id, ...displayName === undefined ? {} : { name: displayName } })
+      }
+      const next = response.nextCursor
+      if (typeof next !== 'string' || next.length === 0) return models
+      cursor = next
+    }
+    throw new Error(
+      `subagent-codex: app-server model/list exceeded ${MAX_MODEL_LIST_PAGES} pages`,
+    )
+  }
+
+  /**
    * Create the run's private ephemeral thread and retain its identity.
    * @param cwd - parent Session workspace.
+   * @param model - deployment-selected model id, or undefined to leave the
+   *   choice to the host's own Codex configuration.
    * @param signal - unpublished-start cancellation.
    */
-  async startThread(cwd: string, signal: AbortSignal): Promise<void> {
+  async startThread(cwd: string, model: string | undefined, signal: AbortSignal): Promise<void> {
     const response = object(await this.guarded(this.transport.request('thread/start', {
       cwd,
       ephemeral: true,
+      ...model === undefined ? {} : { model },
     }, signal), signal), 'thread/start response')
     const thread = object(response.thread, 'thread/start thread')
     const id = string(thread.id, 'thread/start thread id')
@@ -188,7 +281,7 @@ export class CodexAppServerWire {
     const terminal = object(completed.turn, 'turn/completed turn')
     const status = terminal.status
     if (isContextWindowExceeded(terminal)) {
-      return { output: this.collectOutput(), stopReason: 'max-tokens' }
+      return { output: this.collectOutput(), stopReason: 'max-tokens', ...this.usage() }
     }
     if (status !== 'completed') {
       const detail = status === 'failed'
@@ -200,7 +293,18 @@ export class CodexAppServerWire {
     if (output.length === 0) {
       throw new Error('subagent-codex: Codex completed without a final answer')
     }
-    return { output, stopReason: 'completed' }
+    return { output, stopReason: 'completed', ...this.usage() }
+  }
+
+  /**
+   * The thread's cumulative token usage, when the app-server reported any.
+   *
+   * Spread into a result rather than returned bare so a run that saw no usage
+   * notification omits the field instead of asserting a zero-token turn.
+   * @returns a spreadable `{ usage }`, or an empty object.
+   */
+  usage(): { usage?: TokenUsage } {
+    return this.threadUsage === undefined ? {} : { usage: this.threadUsage }
   }
 
   /**
@@ -351,6 +455,17 @@ export class CodexAppServerWire {
       } else if (item.phase !== 'commentary') {
         throw new Error(`subagent-codex: app-server returned an unknown agent message phase ${JSON.stringify(item.phase)}`)
       }
+      return
+    }
+    if (method === 'thread/tokenUsage/updated') {
+      const threadId = string(params.threadId, 'thread/tokenUsage/updated thread id')
+      if (threadId !== this.threadId) return
+      // `total` is cumulative for the thread and the thread is ephemeral and
+      // single-turn, so the newest update is this run's whole cost. No turn-id
+      // gate or replay buffering is needed: later updates supersede earlier
+      // ones outright rather than composing with them.
+      const usage = object(params.tokenUsage, 'thread/tokenUsage/updated tokenUsage')
+      this.threadUsage = tokenUsageFrom(object(usage.total, 'thread/tokenUsage/updated total'))
       return
     }
     if (method !== 'turn/completed') return

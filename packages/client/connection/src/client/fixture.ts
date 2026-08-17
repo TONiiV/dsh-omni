@@ -2520,6 +2520,10 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         messageId: `fixture-message-${request.payload.childSessionId}` as never,
       })),
       interrupt: request => Promise.resolve(ok(request, { accepted: true as const })),
+      discoverModels: request => Promise.resolve(ok(request, { models: [] })),
+      testProvider: request => Promise.resolve(ok(request, {
+        ok: true, detail: 'Responded: "OK"', durationMs: 1,
+      })),
     },
     host: {
       describe: request => ok(request, {
@@ -3093,6 +3097,8 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'subagent.history': return this.api.subagents.history(request)
       case 'subagent.prompt': return this.api.subagents.prompt(request, signal)
       case 'subagent.interrupt': return this.api.subagents.interrupt(request)
+      case 'subagent.discoverModels': return this.api.subagents.discoverModels(request, signal)
+      case 'subagent.testProvider': return this.api.subagents.testProvider(request, signal)
       case 'host.describe': return this.api.host.describe(request)
       case 'host.pickDirectory': return this.api.host.pickDirectory(request, new AbortController().signal)
       case 'host.listDirectory': return this.api.host.listDirectory(request, new AbortController().signal)

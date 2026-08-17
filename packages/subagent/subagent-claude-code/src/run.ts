@@ -9,13 +9,14 @@
 import { randomUUID } from 'node:crypto'
 import {
   query as officialQuery,
+  type ModelUsage,
   type Options,
   type Query,
   type SDKMessage,
   type SDKResultMessage,
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import {
   settleRunResult,
@@ -48,6 +49,11 @@ export interface ClaudeCodeRunSpec {
   readonly executable: string
   /** Explicit deployment/test environment layered after shared scrubbing. */
   readonly env: Record<string, string>
+  /**
+   * Model the SDK requests: an alias (`opus`, `sonnet`) or a full id. Undefined
+   * leaves the choice to the host's own Claude Code configuration.
+   */
+  readonly model?: string
   /** Subprocess termination grace passed to the shared process-tree owner. */
   readonly disposeGraceMs: number
   /** Shared subprocess service spawn operation. */
@@ -104,17 +110,65 @@ export function successfulResult(message: SDKResultMessage): string {
 }
 
 /**
+ * Total one result's per-model accounting into the seam's {@link TokenUsage}.
+ *
+ * Anthropic already reports uncached input separately from cache reads and
+ * cache creation, so — unlike the Codex sibling, whose `inputTokens` nests its
+ * cache reads — these counts are disjoint on arrival and need no subtraction.
+ *
+ * `modelUsage` is keyed by model because one Claude Code turn may span several
+ * (its own subagents, a fallback after an overload). The child is billed for
+ * all of them, so the entries are summed rather than reduced to the headline
+ * model.
+ * A result message that carries no map at all yields `undefined` rather than
+ * throwing. The declared type makes the field required, but it crosses a
+ * process boundary from a separately released product, and accounting must
+ * never be the reason an otherwise good answer fails to reach the parent.
+ * @param modelUsage - the result message's per-model map.
+ * @returns the summed usage, or undefined when nothing was reported.
+ */
+export function totalUsage(
+  modelUsage: Readonly<Record<string, ModelUsage>> | undefined,
+): TokenUsage | undefined {
+  const entries = Object.values(modelUsage ?? {})
+  if (entries.length === 0) return undefined
+  const usage: Required<Pick<TokenUsage, 'inputTokens' | 'outputTokens' | 'cacheReadTokens' | 'cacheWriteTokens'>> = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  }
+  for (const entry of entries) {
+    usage.inputTokens += entry.inputTokens
+    usage.outputTokens += entry.outputTokens
+    usage.cacheReadTokens += entry.cacheReadInputTokens
+    usage.cacheWriteTokens += entry.cacheCreationInputTokens
+  }
+  return usage
+}
+
+/**
  * Consume the complete SDK stream and require one strict success plus normal
  * iterator completion.
+ *
+ * Usage is published through `onUsage` rather than only returned, because an
+ * errored result still reports what the child already spent and
+ * {@link successfulResult} throws on it. A caller that only read the return
+ * value would report a failed run as free.
  * @param query - published official SDK query.
+ * @param onUsage - receives each result message's totalled usage as it arrives.
  * @returns the completed shared result.
  */
 export async function consumeClaudeQuery(
   query: AsyncIterable<SDKMessage>,
+  onUsage?: (usage: TokenUsage) => void,
 ): Promise<SubagentResult> {
   let answer: string | undefined
+  let usage: TokenUsage | undefined
   for await (const message of query) {
     if (message.type !== 'result') continue
+    usage = totalUsage(message.modelUsage)
+    if (usage !== undefined) onUsage?.(usage)
     answer = successfulResult(message)
   }
   if (answer === undefined) {
@@ -123,6 +177,7 @@ export async function consumeClaudeQuery(
   return {
     output: [{ type: 'text', text: answer }],
     stopReason: 'completed',
+    ...usage === undefined ? {} : { usage },
   }
 }
 
@@ -186,6 +241,7 @@ export function claudeQueryOptions(
     env: { ...scrubbedParentEnv(), ...spec.env },
     persistSession: false,
     disallowedTools: ['AskUserQuestion'],
+    ...spec.model === undefined ? {} : { model: spec.model },
     spawnClaudeCodeProcess: (options: SpawnOptions) => {
       const child = spec.spawn(claudeSpawnSpec(options, spec.disposeGraceMs))
       capture(child)
@@ -267,9 +323,11 @@ export async function startClaudeCodeRun(
 
   const publishedQuery = query
   const publishedChild = child
+  let spent: TokenUsage | undefined
   const result = settleRunResult({
-    attempt: () => consumeClaudeQuery(publishedQuery),
+    attempt: () => consumeClaudeQuery(publishedQuery, (usage) => { spent = usage }),
     collectOutput: () => [],
+    collectUsage: () => spent,
     cancelled: () => controller.signal.aborted,
     onError: spec.onError,
     signal: request.signal,

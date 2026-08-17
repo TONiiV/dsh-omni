@@ -66,6 +66,8 @@ import {
   subagentInterruptValueSchema,
   subagentListValueSchema,
   subagentPromptValueSchema,
+  subagentDiscoverModelsValueSchema,
+  subagentTestProviderValueSchema,
 } from '../api/subagents.schema.ts'
 
 /**
@@ -104,6 +106,8 @@ export interface IApiClient {
     history(payload: RequestPayload<'subagent.history'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.history'>>>
     prompt(payload: RequestPayload<'subagent.prompt'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.prompt'>>>
     interrupt(payload: RequestPayload<'subagent.interrupt'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.interrupt'>>>
+    discoverModels(payload: RequestPayload<'subagent.discoverModels'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.discoverModels'>>>
+    testProvider(payload: RequestPayload<'subagent.testProvider'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'subagent.testProvider'>>>
   }
   host: {
     describe(payload: RequestPayload<'host.describe'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'host.describe'>>>
@@ -186,6 +190,8 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'subagent.history': subagentHistoryValueSchema,
   'subagent.prompt': subagentPromptValueSchema,
   'subagent.interrupt': subagentInterruptValueSchema,
+  'subagent.discoverModels': subagentDiscoverModelsValueSchema,
+  'subagent.testProvider': subagentTestProviderValueSchema,
   'host.describe': hostDescribeValueSchema,
   'host.pickDirectory': hostPickDirectoryValueSchema,
   'host.listDirectory': hostListDirectoryValueSchema,
@@ -429,6 +435,8 @@ export abstract class AbstractApiClient implements IApiClient {
     history: (payload, signal) => this.callUnary('subagent.history', payload, signal),
     prompt: (payload, signal) => this.callUnary('subagent.prompt', payload, signal),
     interrupt: (payload, signal) => this.callUnary('subagent.interrupt', payload, signal),
+    discoverModels: (payload, signal) => this.callUnary('subagent.discoverModels', payload, signal),
+    testProvider: (payload, signal) => this.callUnary('subagent.testProvider', payload, signal),
   }
 
   readonly host: IApiClient['host'] = {

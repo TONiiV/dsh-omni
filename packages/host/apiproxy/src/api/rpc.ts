@@ -97,6 +97,23 @@ export interface RpcErrorDetailsMap {
   }
   'subagent-not-resumable': { childSessionId: SessionId }
   'subagent-unauthorized': { childSessionId: SessionId }
+  /**
+   * Reading a subagent provider's model catalogue produced nothing usable: the
+   * provider is not registered, its product is missing or unauthenticated, or
+   * none of its configured candidates could be served. Kept separate from
+   * `model-discovery-failed` because that code's details name an endpoint and a
+   * settings namespace, neither of which a product provider has. The message is
+   * the provider's own text and, as with the LLM form, the surface falls back
+   * to hand-entry.
+   */
+  'subagent-model-discovery-failed': { provider: string }
+  /**
+   * A connection check could not be attempted: the provider is not registered,
+   * or it declares no check capability. This is the absence of a verdict, not a
+   * failing one — a product that ran and failed returns `ok: false` instead —
+   * so a surface must not render it as either health or ill health.
+   */
+  'subagent-check-unavailable': { provider: string }
   'subagent-delivery-unavailable': { childSessionId: SessionId }
   'internal': {}
 }

@@ -332,6 +332,14 @@ interface SubagentResult {
   readonly structured?: unknown
   /** Why the run ended. A non-`completed` reason means `output` may be partial. */
   readonly stopReason: SubagentStopReason
+  /**
+   * What the child spent, when its product reports it. Absent means the
+   * provider has no usage channel, NOT that the child was free: an
+   * out-of-process product bills its own account either way. Counts follow
+   * {@link TokenUsage}'s disjoint rule, so a product that folds cache hits into
+   * a prompt total must subtract them before reporting here.
+   */
+  readonly usage?: TokenUsage
 }
 ```
 
@@ -455,6 +463,31 @@ interface SubagentProvider {
    * data belonging only to `request.sessionId`.
    */
   prepareContinuable?(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>
+  /**
+   * OPTIONAL (model-discovery capability): report the models this provider can
+   * currently serve. Method presence IS the capability, as with
+   * {@link prepareContinuable}; a provider whose product exposes no catalogue
+   * omits it, and the service answers such a provider with an empty list
+   * rather than inventing one.
+   *
+   * The result is advisory in the same sense as `LlmRuntime.listModels()`: a
+   * provider may accept an unlisted id, so a consumer must not turn absence
+   * into rejection. Discovery runs outside any delegation, so it starts and
+   * disposes whatever product process it needs and holds no run state.
+   * @param signal - caller cancellation; implementations settle promptly after it aborts.
+   */
+  listModels?(signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]>
+  /**
+   * OPTIONAL (connection-check capability): prove this provider can run a real
+   * turn right now. Method presence IS the capability.
+   *
+   * Implementations run a throwaway task in a scratch workspace with no tools
+   * or MCP servers wired in, so the verdict isolates "can this product run and
+   * authenticate" from workspace integration. A probe costs whatever the
+   * product charges for one small turn.
+   * @param signal - caller cancellation; implementations settle promptly after it aborts.
+   */
+  checkConnection?(signal?: AbortSignal): Promise<SubagentConnectionCheck>
 }
 ```
 
@@ -632,6 +665,34 @@ getProvider(name: string): SubagentProvider | undefined
 list(): string[]
 
 /**
+ * Read the models one provider can currently serve.
+ *
+ * A registered provider without the optional `listModels` capability answers
+ * empty rather than throwing: "this product publishes no catalogue" is a
+ * normal state a configuration surface renders as hand-entry, not a fault.
+ * An unregistered name is a caller error and still throws. The list is
+ * advisory — a provider may accept an id it did not list.
+ * @param name - the provider to interrogate.
+ * @param signal - caller cancellation forwarded to the provider.
+ * @returns the discovered models, or an empty list.
+ */
+async listProviderModels( name: string, signal?: AbortSignal, ): Promise<readonly LlmDiscoveredModel[]>
+
+/**
+ * Prove one provider can run a real turn right now.
+ *
+ * Unlike {@link listProviderModels}, an absent capability throws: a
+ * configuration surface offering a check must not report health it never
+ * measured, and silently passing an unverifiable provider is exactly the
+ * false assurance the check exists to prevent.
+ * @param name - the provider to probe.
+ * @param signal - caller cancellation forwarded to the provider.
+ * @returns the probe verdict.
+ * @throws SubagentError with code `UNSUPPORTED_CAPABILITY` when the provider cannot be probed.
+ */
+async checkProviderConnection( name: string, signal?: AbortSignal, ): Promise<SubagentConnectionCheck>
+
+/**
  * Establish a published child on the named provider. Capability and semantic
  * checks run before delegation. Provider ownership lasts until its promise
  * fulfills; a rejection therefore has no run for the caller to dispose and
@@ -644,9 +705,9 @@ list(): string[]
 async start(name: string, request: SubagentStartRequest): Promise<SubagentRun>
 ```
 
-Types: [Agent](core.md) · [ContentBlock](llm-streaming.md) · [MessageId](llm-streaming.md) · [SessionId](core.md)
+Types: [Agent](core.md) · [ContentBlock](llm-streaming.md) · [LlmDiscoveredModel](llm-streaming.md) · [MessageId](llm-streaming.md) · [SessionId](core.md)
 
-Source: [`packages/subagent/subagent/src/index.ts:171`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:173`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagent-events"></a>
 
@@ -672,7 +733,7 @@ A published child settled. Scope-filtered dispatch uses the same delegating pare
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/subagent/subagent/src/index.ts:166`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:168`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagentprovider-added--emit"></a>
 
@@ -689,7 +750,7 @@ A provider became resolvable in the registry.
 'subagent/provider-added'(provider: SubagentProvider): void
 ```
 
-Source: [`packages/subagent/subagent/src/index.ts:140`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:142`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagentprovider-removed--emit"></a>
 
@@ -706,7 +767,7 @@ A provider left the registry. Accepted runs remain holder-owned.
 'subagent/provider-removed'(name: string): void
 ```
 
-Source: [`packages/subagent/subagent/src/index.ts:146`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:148`](../../packages/subagent/subagent/src/index.ts)
 
 <a id="subagentstart--emit"></a>
 
@@ -730,5 +791,5 @@ A provider established a published child. For in-process providers, `ctx.agents.
 
 Types: [Scoped](scope.md)
 
-Source: [`packages/subagent/subagent/src/index.ts:157`](../../packages/subagent/subagent/src/index.ts)
+Source: [`packages/subagent/subagent/src/index.ts:159`](../../packages/subagent/subagent/src/index.ts)
 <!-- END GENERATED cordis-surface -->

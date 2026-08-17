@@ -41,16 +41,64 @@ export function codexAppServerArgv(
     : ['codex', 'app-server', '--stdio']
 }
 
-/** Fully resolved inputs for one Codex app-server run. */
-export interface CodexRunSpec {
-  /** Parent Session workspace, also supplied to `thread/start`. */
-  readonly cwd: string
+/**
+ * The process inputs every app-server start shares, whether it serves a
+ * delegation or an out-of-band interrogation. Keeping one declaration is what
+ * stops a probe from exercising a differently-configured installation than the
+ * one real runs use, which would make a passing check meaningless.
+ */
+export interface CodexProcessSpec {
   /** Explicit deployment/test environment layered after the shared scrub. */
   readonly env: Record<string, string>
   /** Subprocess termination grace passed to the shared process-tree owner. */
   readonly disposeGraceMs: number
   /** Shared subprocess service spawn operation. */
   readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle
+}
+
+/** One spawned app-server and the private protocol wire that owns its streams. */
+export interface CodexAppServer {
+  readonly child: SubprocessHandle
+  readonly wire: CodexAppServerWire
+}
+
+/**
+ * Spawn the fixed app-server command and attach its private wire. The wire is
+ * not started and no handshake has run: callers own that, and own disposal
+ * through {@link disposeCodexChild} from the moment this returns.
+ * @param spec - environment, disposal grace, and the shared spawn operation.
+ * @param cwd - working directory for the child process.
+ * @returns the process handle and its attached wire.
+ */
+export function spawnCodexAppServer(spec: CodexProcessSpec, cwd: string): CodexAppServer {
+  const child = spec.spawn({
+    argv: codexAppServerArgv(),
+    cwd,
+    stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
+    graceMs: spec.disposeGraceMs,
+    env: spec.env,
+  })
+  return {
+    child,
+    wire: new CodexAppServerWire(
+      child.stdout as NonNullable<SubprocessHandle['stdout']>,
+      child.stdin as NonNullable<SubprocessHandle['stdin']>,
+    ),
+  }
+}
+
+/** Fully resolved inputs for one Codex app-server run. */
+export interface CodexRunSpec extends CodexProcessSpec {
+  /** Parent Session workspace, also supplied to `thread/start`. */
+  readonly cwd: string
+  /**
+   * Model id sent with `thread/start`. Undefined leaves the choice to the
+   * host's own Codex configuration, which is what an unconfigured deployment
+   * wants. The app-server does not validate this id — a typo is accepted at the
+   * protocol layer and only surfaces when the turn fails — so a deployment that
+   * sets it should confirm the value against `listCodexModels()`.
+   */
+  readonly model?: string
   /** Diagnostic sink for a post-publication error flattened into a result. */
   readonly onError?: (error: Error, stopReason: SubagentStopReason) => void
 }
@@ -122,18 +170,7 @@ export async function startCodexRun(
     throw new Error('subagent-codex: request was aborted before app-server startup')
   }
 
-  const child = spec.spawn({
-    argv: codexAppServerArgv(),
-    cwd: spec.cwd,
-    stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' },
-    graceMs: spec.disposeGraceMs,
-    env: spec.env,
-  })
-
-  const wire = new CodexAppServerWire(
-    child.stdout as NonNullable<SubprocessHandle['stdout']>,
-    child.stdin as NonNullable<SubprocessHandle['stdin']>,
-  )
+  const { child, wire } = spawnCodexAppServer(spec, spec.cwd)
   const disposeProcess = (): Promise<void> => disposeCodexChild(wire, child)
 
   const processFailure: Promise<never> = child.done.then(
@@ -159,7 +196,7 @@ export async function startCodexRun(
   try {
     wire.start()
     await Promise.race([wire.initialize(request.signal), processFailure])
-    await Promise.race([wire.startThread(spec.cwd, request.signal), processFailure])
+    await Promise.race([wire.startThread(spec.cwd, spec.model, request.signal), processFailure])
   } catch (error: unknown) {
     request.signal.removeEventListener('abort', onAbort)
     try {
@@ -183,6 +220,7 @@ export async function startCodexRun(
       processFailure,
     ]),
     collectOutput,
+    collectUsage: () => wire.usage().usage,
     cancelled: () => runAbort.signal.aborted,
     onError: spec.onError,
     signal: request.signal,

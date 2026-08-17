@@ -11,7 +11,7 @@
 
 import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { Branded } from '@deepseek-ai/dsh-brand'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, LlmDiscoveredModel, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ObjectJsonSchema, ToolRestriction } from '@deepseek-ai/dsh-tools'
 import type { SubagentDescriptorData } from './descriptor.ts'
@@ -235,6 +235,32 @@ export interface SubagentResult {
   readonly structured?: unknown
   /** Why the run ended. A non-`completed` reason means `output` may be partial. */
   readonly stopReason: SubagentStopReason
+  /**
+   * What the child spent, when its product reports it. Absent means the
+   * provider has no usage channel, NOT that the child was free: an
+   * out-of-process product bills its own account either way. Counts follow
+   * {@link TokenUsage}'s disjoint rule, so a product that folds cache hits into
+   * a prompt total must subtract them before reporting here.
+   */
+  readonly usage?: TokenUsage
+}
+
+/**
+ * The verdict of one {@link SubagentProvider.checkConnection} probe.
+ *
+ * A probe answers "can this provider actually run right now", which a
+ * PATH lookup cannot: an installed-but-unauthenticated CLI resolves fine and
+ * still produces nothing. Providers therefore report a turn that completed
+ * without output as `ok: false` rather than reporting health they did not
+ * observe.
+ */
+export interface SubagentConnectionCheck {
+  /** Whether the child ran and produced output. */
+  readonly ok: boolean
+  /** Operator-facing outcome: an output excerpt when `ok`, the failure otherwise. */
+  readonly detail: string
+  /** Wall-clock duration of the probe. */
+  readonly durationMs: number
 }
 
 /**
@@ -321,4 +347,29 @@ export interface SubagentProvider {
    * data belonging only to `request.sessionId`.
    */
   prepareContinuable?(request: ContinuableCreateRequest): Promise<ContinuableCreateSpec>
+  /**
+   * OPTIONAL (model-discovery capability): report the models this provider can
+   * currently serve. Method presence IS the capability, as with
+   * {@link prepareContinuable}; a provider whose product exposes no catalogue
+   * omits it, and the service answers such a provider with an empty list
+   * rather than inventing one.
+   *
+   * The result is advisory in the same sense as `LlmRuntime.listModels()`: a
+   * provider may accept an unlisted id, so a consumer must not turn absence
+   * into rejection. Discovery runs outside any delegation, so it starts and
+   * disposes whatever product process it needs and holds no run state.
+   * @param signal - caller cancellation; implementations settle promptly after it aborts.
+   */
+  listModels?(signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]>
+  /**
+   * OPTIONAL (connection-check capability): prove this provider can run a real
+   * turn right now. Method presence IS the capability.
+   *
+   * Implementations run a throwaway task in a scratch workspace with no tools
+   * or MCP servers wired in, so the verdict isolates "can this product run and
+   * authenticate" from workspace integration. A probe costs whatever the
+   * product charges for one small turn.
+   * @param signal - caller cancellation; implementations settle promptly after it aborts.
+   */
+  checkConnection?(signal?: AbortSignal): Promise<SubagentConnectionCheck>
 }

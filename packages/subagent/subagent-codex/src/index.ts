@@ -9,12 +9,14 @@
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import type { LlmDiscoveredModel } from '@deepseek-ai/dsh-llm'
 import {
   assertPositiveFinite,
   NO_START_CAPABILITIES,
   resolveChildCwd,
   type ResolvedSubagentStartRequest,
   type SubagentCapabilities,
+  type SubagentConnectionCheck,
   type SubagentProvider,
 } from '@deepseek-ai/dsh-subagent'
 import {
@@ -22,27 +24,43 @@ import {
   startCodexRun,
   type CodexRunSpec,
 } from './run.ts'
+import {
+  checkCodexConnection,
+  listCodexModels,
+  type CodexProbeSpec,
+} from './probe.ts'
 
 export const name = 'subagent-codex'
 export const inject = ['subagents', 'subprocess']
 
-/** Deployment-owned environment and process-release bound. */
+/** Deployment-owned environment, model, and process-release bound. */
 export interface Config {
   /**
    * Explicit environment entries layered over the subprocess seam's
    * credential-scrubbed parent environment.
    */
   env?: Record<string, string>
+  /**
+   * Model id every child thread requests. Omitted leaves the choice to the
+   * host's own Codex configuration, which is the right default for a
+   * deployment that has already configured `~/.codex/config.toml`.
+   *
+   * The app-server accepts an unrecognized id without complaint, so a typo
+   * surfaces as a failed turn rather than a load error. Confirm a value
+   * against the provider's `listModels()` before setting it.
+   */
+  model?: string
   /** Grace in milliseconds for app-server process-tree termination. */
   disposeGraceMs?: number
 }
 
 export const Config: z<Config> = z.object({
   env: z.dict(z.string()).default({}),
+  model: z.string(),
   disposeGraceMs: z.number().default(DEFAULT_DISPOSE_GRACE_MS),
 })
 
-type ResolvedConfig = Required<Config>
+type ResolvedConfig = Required<Omit<Config, 'model'>> & Pick<Config, 'model'>
 
 class CodexProvider implements SubagentProvider {
   readonly name = 'codex'
@@ -67,9 +85,7 @@ class CodexProvider implements SubagentProvider {
         undefined,
         parentCwd,
       ),
-      env: this.config.env,
-      disposeGraceMs: this.config.disposeGraceMs,
-      spawn: spawnSpec => this.ctx.subprocess.spawn(spawnSpec),
+      ...this.probeSpec(),
       onError: (error, stopReason) => {
         this.ctx.logger.warn(
           `subagent-codex: child run failed (${stopReason}): ${error.message}`,
@@ -77,6 +93,29 @@ class CodexProvider implements SubagentProvider {
       },
     }
     return startCodexRun(request, spec)
+  }
+
+  listModels(signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]> {
+    return listCodexModels(this.probeSpec(), signal)
+  }
+
+  checkConnection(signal?: AbortSignal): Promise<SubagentConnectionCheck> {
+    return checkCodexConnection(this.probeSpec(), signal)
+  }
+
+  /**
+   * The process inputs a delegation and an out-of-band interrogation share.
+   * Keeping one source stops a probe from exercising a differently-configured
+   * installation than the one real runs use, which would make a passing check
+   * meaningless.
+   */
+  private probeSpec(): CodexProbeSpec {
+    return {
+      env: this.config.env,
+      disposeGraceMs: this.config.disposeGraceMs,
+      spawn: spawnSpec => this.ctx.subprocess.spawn(spawnSpec),
+      ...this.config.model === undefined ? {} : { model: this.config.model },
+    }
   }
 }
 

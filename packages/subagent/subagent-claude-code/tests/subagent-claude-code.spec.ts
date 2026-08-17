@@ -1,5 +1,6 @@
 import { PassThrough } from 'node:stream'
 import type {
+  ModelUsage,
   Options,
   Query,
   SDKMessage,
@@ -19,7 +20,7 @@ import {
 } from 'vitest'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { InvariantInstaller } from '@deepseek-ai/dsh-invariants'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, TokenUsage } from '@deepseek-ai/dsh-llm'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import type {
   SubprocessHandle,
@@ -42,6 +43,7 @@ import {
   startClaudeCodeRun,
   successfulResult,
   textTask,
+  totalUsage,
   type ClaudeCodeRunSpec,
 } from '../src/run.ts'
 
@@ -912,5 +914,81 @@ describe('query and process disposal', () => {
       { close: () => { throw new Error('close boom') } },
       both.handle,
     )).rejects.toBeInstanceOf(AggregateError)
+  })
+})
+
+describe('child token accounting', () => {
+  const usageEntry = (
+    overrides: Partial<ModelUsage> = {},
+  ): ModelUsage => ({
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadInputTokens: 0,
+    cacheCreationInputTokens: 0,
+    webSearchRequests: 0,
+    costUSD: 0,
+    contextWindow: 1_000_000,
+    maxOutputTokens: 64_000,
+    ...overrides,
+  })
+
+  it('passes Anthropic counts through without subtracting cache reads', () => {
+    // Anthropic already reports uncached input separately, so 2 input tokens
+    // beside 69866 cache-creation tokens is a real observed shape and must not
+    // be "corrected" the way the Codex sibling's nested counts are.
+    expect(totalUsage({
+      'claude-sonnet-5': usageEntry({
+        inputTokens: 2,
+        outputTokens: 4,
+        cacheCreationInputTokens: 69_866,
+      }),
+    })).toEqual({
+      inputTokens: 2,
+      outputTokens: 4,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 69_866,
+    })
+  })
+
+  it('sums every model a single turn billed', () => {
+    // One Claude Code turn can span several models — its own subagents, or a
+    // fallback after an overload. The child is billed for all of them.
+    expect(totalUsage({
+      'claude-opus-5': usageEntry({ inputTokens: 10, outputTokens: 3, cacheReadInputTokens: 100 }),
+      'claude-haiku-4-5': usageEntry({ inputTokens: 5, outputTokens: 2, cacheReadInputTokens: 50 }),
+    })).toEqual({
+      inputTokens: 15,
+      outputTokens: 5,
+      cacheReadTokens: 150,
+      cacheWriteTokens: 0,
+    })
+  })
+
+  it('reports nothing rather than zero when the product disclosed no usage', () => {
+    expect(totalUsage({})).toBeUndefined()
+    expect(totalUsage(undefined)).toBeUndefined()
+  })
+
+  it('publishes usage from a result the strict check then rejects', async () => {
+    // The failure path still owes the parent what the child spent; a run that
+    // errored is not a free run.
+    const published: TokenUsage[] = []
+    const errored = {
+      type: 'result',
+      subtype: 'success',
+      is_error: true,
+      result: '',
+      modelUsage: { 'claude-sonnet-5': usageEntry({ inputTokens: 7, outputTokens: 1 }) },
+    } as unknown as SDKMessage
+    await expect(consumeClaudeQuery(
+      (async function* () { yield errored })(),
+      usage => published.push(usage),
+    )).rejects.toThrow(/Claude Code failed/)
+    expect(published).toEqual([{
+      inputTokens: 7,
+      outputTokens: 1,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    }])
   })
 })
