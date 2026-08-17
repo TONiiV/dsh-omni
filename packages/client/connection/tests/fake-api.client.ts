@@ -138,6 +138,8 @@ export class FakeApiClient implements IApiClient {
     interrupt: (payload: unknown) => this.record('subagent.interrupt', payload, Promise.resolve(ok({
       accepted: true as const,
     }))),
+    providers: (payload: unknown) =>
+      this.record('subagent.providers', payload, Promise.resolve(ok({ providers: [] }))),
     discoverModels: (payload: unknown) =>
       this.record('subagent.discoverModels', payload, Promise.resolve(ok({ models: [] }))),
     testProvider: (payload: unknown) =>

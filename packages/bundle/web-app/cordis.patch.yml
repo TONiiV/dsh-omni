@@ -263,6 +263,12 @@
     - id: ui-settings-plugins
       name: '@deepseek-ai/dsh-client-ui-settings-plugins'
 
+    # Subagents settings: the products this deployment can delegate to, with a
+    # model-catalogue read and a connection check per provider. Loopback only —
+    # both probes are pinned at the Host.
+    - id: ui-settings-subagents
+      name: '@deepseek-ai/dsh-client-ui-settings-subagents'
+
     # Plan control: the composer plan seat over the plan projection + /plan channel.
     - id: ui-plan
       name: '@deepseek-ai/dsh-client-ui-plan'

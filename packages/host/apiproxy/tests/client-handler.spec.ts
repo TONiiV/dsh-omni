@@ -64,6 +64,7 @@ function scriptedApi(overrides: {
       ...overrides.sessions,
     },
     subagents: {
+      providers: r => ok(r, { providers: [] }),
       list: r => ok(r, { entries: [], parentAvailable: false }),
       history: r => ok(r, { events: [], hasMore: false }),
       prompt: r => ok(r, { messageId: 'message-1' as never }),

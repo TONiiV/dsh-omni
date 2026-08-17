@@ -2634,6 +2634,27 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     },
 
     subagents: {
+      providers(request) {
+        return Promise.resolve(ok(request, {
+          providers: ctx.subagents.list().map((provider) => {
+            // `list()` returns registered names, so the lookup always hits; the
+            // non-null assertion would be the only alternative reading.
+            const registered = ctx.subagents.getProvider(provider)
+            return {
+              provider,
+              inheritsParentContext: registered?.inheritsParentContext ?? false,
+              canListModels: registered?.listModels !== undefined,
+              canCheckConnection: registered?.checkConnection !== undefined,
+              // Absent declaration reads as `probe`: warning about a cost that
+              // turns out to be zero is the safe error.
+              modelDiscovery: registered?.listModels === undefined
+                ? 'none' as const
+                : registered.modelDiscovery ?? 'probe' as const,
+            }
+          }),
+        }))
+      },
+
       async list(request, signal) {
         try {
           const entries = await ctx.subagents.listChildren(request.payload.parentSessionId, signal)

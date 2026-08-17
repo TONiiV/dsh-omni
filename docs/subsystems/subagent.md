@@ -478,6 +478,18 @@ interface SubagentProvider {
    */
   listModels?(signal?: AbortSignal): Promise<readonly LlmDiscoveredModel[]>
   /**
+   * How {@link listModels} answers, when it exists. `catalogue` means the
+   * product publishes a list and the read is free; `probe` means it publishes
+   * none and can only answer by RUNNING a task per candidate, which bills the
+   * product account.
+   *
+   * A configuration surface needs this to tell the truth before it acts: a
+   * refresh worth confirming and one that costs nothing look identical from
+   * {@link listModels} alone. Absent is read as `probe`, because warning about
+   * a cost that turns out to be zero is the safe error.
+   */
+  readonly modelDiscovery?: 'catalogue' | 'probe'
+  /**
    * OPTIONAL (connection-check capability): prove this provider can run a real
    * turn right now. Method presence IS the capability.
    *

@@ -1,0 +1,120 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsh-space-4, 16px);
+}
+
+.intro {
+  margin: 0;
+  color: var(--dsh-color-text-secondary, #6b7280);
+  font-size: var(--dsh-font-size-sm, 13px);
+  line-height: 1.5;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsh-space-3, 12px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsh-space-2, 8px);
+  padding: var(--dsh-space-3, 12px);
+  border: 1px solid var(--dsh-color-border, #e5e7eb);
+  border-radius: var(--dsh-radius-md, 8px);
+}
+
+.rowHead {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dsh-space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.provider {
+  font-weight: 600;
+}
+
+.context,
+.unsupported,
+.duration {
+  color: var(--dsh-color-text-secondary, #6b7280);
+  font-size: var(--dsh-font-size-sm, 13px);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--dsh-space-2, 8px);
+  flex-wrap: wrap;
+}
+
+.verdictOk,
+.verdictFail,
+.note,
+.error {
+  margin: 0;
+  font-size: var(--dsh-font-size-sm, 13px);
+  line-height: 1.5;
+}
+
+.verdictOk {
+  color: var(--dsh-color-success, #15803d);
+}
+
+.verdictFail,
+.error {
+  color: var(--dsh-color-danger, #b91c1c);
+}
+
+.note {
+  color: var(--dsh-color-text-secondary, #6b7280);
+}
+
+.models {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsh-space-1, 4px);
+}
+
+.modelsHeading {
+  margin: 0;
+  font-size: var(--dsh-font-size-sm, 13px);
+  font-weight: 600;
+}
+
+.modelList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dsh-space-1, 4px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model {
+  display: flex;
+  align-items: baseline;
+  gap: var(--dsh-space-2, 8px);
+  flex-wrap: wrap;
+  font-size: var(--dsh-font-size-sm, 13px);
+}
+
+.modelId {
+  font-family: var(--dsh-font-mono, ui-monospace, monospace);
+}
+
+.modelName,
+.capacity {
+  color: var(--dsh-color-text-secondary, #6b7280);
+}
+
+/* Digits line up across rows so two capacities are comparable at a glance. */
+.capacity {
+  font-variant-numeric: tabular-nums;
+}
