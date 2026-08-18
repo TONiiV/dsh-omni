@@ -1279,6 +1279,24 @@ export interface ReconnectConfig {
 
 来源：[`packages/mcp/mcp-client/src/index.ts:98`](../packages/mcp/mcp-client/src/index.ts)
 
+<a id="deepseek-aidsh-mcp-server"></a>
+
+## `@deepseek-ai/dsh-mcp-server`
+
+需要：`tools` · `agents`
+
+```ts config-catalog
+/** Configuration for the MCP server this plugin exposes. */
+export interface Config {
+  /** MCP `Implementation.name` the connecting client sees. */
+  serverName: string
+  /** MCP `Implementation.version` the connecting client sees. */
+  serverVersion: string
+}
+```
+
+来源：[`packages/mcp/mcp-server/src/index.ts:40`](../packages/mcp/mcp-server/src/index.ts)
+
 <a id="deepseek-aidsh-message-feedback"></a>
 
 ## `@deepseek-ai/dsh-message-feedback`
