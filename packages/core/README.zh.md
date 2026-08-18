@@ -13,8 +13,9 @@
 | [`agent/`](agent/README.md) | Agent 接口、注册表和事件词汇 | `ctx.agents` |
 | [`agent-default-model/`](agent-default-model/README.md) | 各 Agent 入口共享的默认模型选择 | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.md) | 默认具体 agent 驱动器 | `ctx.agentLoop` |
+| [`turn-runner/`](turn-runner/README.md) | 具名 runner 注册表，决定由谁执行单个步骤 | `ctx.turnRunners` |
 
-`scope` 提供共享作用域原语。`agent` 负责公开约定，`agent-loop` 是其默认实现；扩展插件依赖该 seam，从而保持驱动器可替换。`agent-default-model` 负责部署选择，Agent 入口仅在会话自身没有选择时使用它。
+`scope` 提供共享作用域原语。`agent` 负责公开约定，`agent-loop` 是其默认实现；扩展插件依赖该 seam，从而保持驱动器可替换。`agent-default-model` 负责部署选择，Agent 入口仅在会话自身没有选择时使用它。`turn-runner` 在驱动器下一层切开：`agent-loop` 仍然拥有 turn 与 step 边界，并把自己的 react 循环注册为保留名 `dsh` 的 runner；外部 agent 产品在旁边注册，会话通过 `AgentOptions.turnRunner` 选择其一。
 
 可运行组合属于 [`examples/agent-spine-demo`](../examples/agent-spine-demo/README.md)；该分组只负责可替换的主干组件。
 

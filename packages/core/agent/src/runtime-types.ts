@@ -28,6 +28,14 @@ export interface AgentOptions {
   model?: string
   /** Maximum output tokens for each conversation-model request. */
   maxTokens?: number
+  /**
+   * Name of the registered turn runner that drives this agent's steps,
+   * defaulting to the harness's own react loop. The factory resolves it once
+   * and the choice is fixed for the agent's lifetime, because a runner that
+   * keeps its own conversation thread cannot continue a prefix another runner
+   * produced. An unregistered name is refused at creation.
+   */
+  turnRunner?: string
 }
 
 /** Options for {@link Agent.cancel}. */

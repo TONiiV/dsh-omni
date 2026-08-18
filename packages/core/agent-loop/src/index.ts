@@ -26,7 +26,10 @@ import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import type { TurnRunner } from '@deepseek-ai/dsh-turn-runner'
+import { DEFAULT_TURN_RUNNER } from '@deepseek-ai/dsh-turn-runner'
 import { ReactLoopAgent } from './agent.ts'
+import { DshTurnRunner } from './dsh-turn-runner.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
 
 /** Fiber states that cannot own or serve a new lifecycle. */
@@ -305,6 +308,7 @@ export class AgentLoop extends Service implements AgentFactory {
       provider: z.string(),
       model: z.string(),
       maxTokens: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
+      turnRunner: z.string(),
       cwd: z.string(),
       resumeSessionId: z.string(),
     })).default([]),
@@ -315,6 +319,8 @@ export class AgentLoop extends Service implements AgentFactory {
   private readonly ownership: FactoryOwnership
   /** Plain holder prevents Cordis from re-tracing the factory's dependency context through a caller shadow. */
   private readonly runtime: { ctx: Context }
+  /** The harness's own runner, reachable whether or not a registry is composed. */
+  private readonly dshTurnRunner: DshTurnRunner
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'agentLoop')
@@ -346,6 +352,12 @@ export class AgentLoop extends Service implements AgentFactory {
     validateConfiguredAgents(this.config.agents)
     this.ownership = new FactoryOwnership(ctx.fiber)
     this.runtime = { ctx }
+    this.dshTurnRunner = new DshTurnRunner(ctx)
+    // The registry is optional: a deployment that offers only the harness's
+    // own loop never composes it, and this registration follows it in and out.
+    ctx.effect(() => ctx.inject(['turnRunners'], (childCtx: Context) => {
+      childCtx.turnRunners.register(DEFAULT_TURN_RUNNER, this.dshTurnRunner)
+    }).dispose, 'agentLoop.registerDefaultTurnRunner()')
     ctx.effect(() => () => this.ownership.dispose(), 'agentLoop.transactions()')
     ctx.effect(() => ctx.agents.setFactory(this), 'agentLoop.setFactory()')
     ctx.systemPrompt.variable('provider', context => context.agent?.options.provider)
@@ -379,6 +391,21 @@ export class AgentLoop extends Service implements AgentFactory {
         return fiber.dispose
       }, `agentLoop.resume(${id})`)
     }
+  }
+
+  /**
+   * Resolve the agent's runner once, at the single funnel every create and
+   * resume path passes through. A selected name the deployment did not
+   * register fails here rather than silently running on the default.
+   */
+  private resolveTurnRunner(options: AgentOptions): TurnRunner {
+    const name = options.turnRunner ?? DEFAULT_TURN_RUNNER
+    const registry = this.runtime.ctx.get('turnRunners')
+    if (registry !== undefined) return registry.resolve(name)
+    if (name !== DEFAULT_TURN_RUNNER) {
+      throw new Error(`no turn runner registered for "${name}": load @deepseek-ai/dsh-turn-runner and its provider`)
+    }
+    return this.dshTurnRunner
   }
 
   /** Report a contained declarative-start failure to identity-bound consumers. */
@@ -546,7 +573,7 @@ export class AgentLoop extends Service implements AgentFactory {
       throw abort.signal.reason instanceof Error ? abort.signal.reason : new Error(String(abort.signal.reason))
     }
     try {
-      const agent = machine = new ReactLoopAgent(loopCtx, id, options, session)
+      const agent = machine = new ReactLoopAgent(loopCtx, id, options, session, this.resolveTurnRunner(options))
       machineReady.resolve()
       assertLive()
 

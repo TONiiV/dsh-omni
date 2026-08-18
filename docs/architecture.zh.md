@@ -47,6 +47,7 @@ dsh --profile web --dump-config
 | [`core/tools`](subsystems/tools.md) | 作用域化的工具注册表和带把关的执行流水线 | `ctx.tools` |
 | [`core/agent`](subsystems/core.md) | `Agent` 接口、活跃 agent 注册表和 `agent/*` 事件 | `ctx.agents` |
 | [`core/agent-loop`](subsystems/core.md) | 实现该接口的默认驱动器 | `ctx.agentLoop` |
+| [`core/turn-runner`](../packages/core/turn-runner/README.md) | 驱动单个步骤的具名 runner 注册表 | `ctx.turnRunners` |
 | [`core/scope`](subsystems/scope.md) | 按 agent 划分作用域的注册原语 | 库，无 ctx 键 |
 | [`llm/llm`](subsystems/llm-streaming.md) | 消息与流式词汇表，以及适配器 seam | `ctx.llm` |
 
@@ -77,8 +78,9 @@ turn/start
      step/start
      append entered messages as user/message
      derive model history from the log
-     agent/request -> llm/stream -> assistant/chunk* -> assistant/message
-     tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
+     hand the open step to the agent's turn runner; the default `dsh` runner:
+       agent/request -> llm/stream -> assistant/chunk* -> assistant/message
+       tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
      step/end
      tools owe another request, or next-step input arrived -> claim -> next step
   -> agent/turn-stopping
@@ -86,6 +88,8 @@ turn/end
 ```
 
 `turn/*`、`step/*`、`user/message`、`assistant/*` 和 `tool/*` 是持久会话事件；其余是分属三个事件域的实时扩展点。`agent/pre-step`、`agent/request`、`llm/stream` 和三个 `tools/*` 事件是 waterfall（瀑布式事件），其监听器必须调用 `next()` 才能委托下去；`agent/turn-stopping` 是 serial 事件，没有 `next()`。
+
+`AgentOptions.turnRunner` 决定由谁执行步骤主体，它在创建时解析一次，并在 agent 生命周期内固定。驱动器保留步骤主体之外的一切——inbox、两侧边界、唯一的取消信号、以及 `turn/end` 归因——并分配交给 runner 的 turn 与 step 编号，因此该编号只有一个写入者。驱动外部产品的 runner 通过绑定位置的写入器追加自己的 `assistant/message` 与 `tool/result`，既不触及 `ctx.llm`，也不进入 harness 的工具流水线（[turn-runner 接缝](../packages/core/turn-runner/README.md)）。
 
 输入通过同一个 inbox 到达驱动器。有些消息会立即唤醒它；注入的上下文会留在 inbox 中，直到另一条消息将其唤醒。
 
@@ -121,6 +125,7 @@ seam 正是替换一个提供方就能改变整个产品的原因。文件系统
 | 添加文件系统访问或策略 | 注册 `ctx.fs` 提供方，或监听 `fs/*` 事件 |
 | 限制所启动的进程 | 使用 `ctx.sandbox` 后端；消费方在启动进程前包装 argv |
 | 拦截请求、工具或轮次 | 使用相应的 `agent/*` 或 `tools/*` 事件；`agent/turn-stopping` 会停止轮次 |
+| 让轮次跑在另一个 agent 产品上 | 注册一个 `ctx.turnRunners` provider；会话通过 `AgentOptions.turnRunner` 选择它 |
 | 添加模型可见上下文 | 调用 `agent.inject()`；它会落到下一次获准的请求中 |
 | 添加 UI 或编辑器集成 | 驱动 `ctx.agents` 并从 `session/event` 渲染 |
 | 添加 Web Client Chat 节点 | 注册 `ConversationNodeDefinition` + keyed renderer |

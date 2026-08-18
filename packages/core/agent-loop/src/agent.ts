@@ -13,27 +13,18 @@ import type {
   CancelOptions,
   InboxTarget,
   PreStepDecision,
-  RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
 import { Inbox, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
-import {
-  BlockAssembler,
-  LlmError,
-  createAssistantMessage,
-  deepFreeze,
-  errorChain,
-  markAgentLoopRequest,
-} from '@deepseek-ai/dsh-llm'
+import { LlmError, assertNever, errorChain } from '@deepseek-ai/dsh-llm'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import type { EpochHeader, RequestContext, Session, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
-import { canonicalHeader, headerEquals } from '@deepseek-ai/dsh-session'
-import { joinContextSections, renderContextSections, renderPrompt } from '@deepseek-ai/dsh-system-prompt'
+import type { Session, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
+import { joinContextSections, renderContextSections } from '@deepseek-ai/dsh-system-prompt'
 import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
+import type { TurnRunner } from '@deepseek-ai/dsh-turn-runner'
+import { createTurnEventWriter } from '@deepseek-ai/dsh-turn-runner'
 import type { Context } from '@deepseek-ai/cordis'
 import { RuntimeContextProjection } from './runtime-context.ts'
-import { executeToolCalls } from './tool-calls.ts'
 
 type Phase =
   | { kind: 'idle'; lastTurn: number }
@@ -51,15 +42,6 @@ type PreparedStep =
   | { kind: 'reject' }
   | { kind: 'enter'; messages: UserMessage[]; assembly: PromptAssembly }
 
-/** Remove adapter-derived values before plugins propose the next request config. */
-function requestProposal(header: EpochHeader): LlmCallConfig {
-  if (header.adapterDefaults === undefined) return header.config
-  const proposal = { ...header.config }
-  if (header.adapterDefaults.reasoningEffort === true) delete proposal.reasoningEffort
-  if (header.adapterDefaults.maxTokens === true) delete proposal.maxTokens
-  return proposal
-}
-
 /** Drives one session through turn and step boundaries. */
 export class ReactLoopAgent implements Agent {
   readonly inbox: Inbox
@@ -73,15 +55,21 @@ export class ReactLoopAgent implements Agent {
   /** Fused dispatcher, built once in the constructor so hot-path dispatches never allocate. */
   private readonly dispatch: AgentEventDispatch
 
-  /** Whether this loop instance has appended its initial/resume request anchor. */
-  private requestHeaderLogged = false
   private readonly runtimeContext: RuntimeContextProjection
 
+  /**
+   * @param loopCtx - the AgentLoop provider's dependency context.
+   * @param id - the identity shared with `session`.
+   * @param options - the agent's route, output cap, and turn-runner selection.
+   * @param session - the live session this driver appends to.
+   * @param turnRunner - the runner resolved from `options.turnRunner`, fixed for this agent's lifetime.
+   */
   constructor(
     private loopCtx: Context,
     public readonly id: SessionId,
     public readonly options: AgentOptions,
     public readonly session: Session,
+    private readonly turnRunner: TurnRunner,
   ) {
     this.dispatch = agentEvents(loopCtx, this)
     this.inbox = new Inbox(session, {
@@ -284,7 +272,7 @@ export class ReactLoopAgent implements Agent {
           }
           // max-tokens is sticky: once any step hits the ceiling, later steps
           // that complete normally must not downgrade the turn outcome.
-          const stepEnd = await this.step(decision.assembly)
+          const stepEnd = await this.step(decision.assembly, decision.messages)
           // max-tokens stays sticky: a later completed step must not
           // downgrade the turn outcome.
           if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
@@ -329,168 +317,35 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private async step(assembly: PromptAssembly): Promise<StepEndReason | null> {
+  /**
+   * Hand one open step to the agent's runner. The driver keeps the position,
+   * the cancellation signal, and the turn accounting; the runner supplies the
+   * step's content and appends the events it produced.
+   */
+  private async step(assembly: PromptAssembly, messages: readonly UserMessage[]): Promise<StepEndReason | null> {
     /* v8 ignore next -- private callers establish the running phase before executing a step */
     if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
     const { turn, step, abort: { signal } } = this.phase
     signal.throwIfAborted()
-    const system = renderPrompt(assembly)
-
-    while (true) {
-      const { request, preparedCall } = await this.buildRequest(
-        turn, step, assembly.tools, system, this.session.deriveMessages(), signal,
-      )
-      const assembler = new BlockAssembler()
-      const chunkSeqs: number[] = []
-      const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
-      signal.throwIfAborted()
-      for await (const chunk of stream) {
-        signal.throwIfAborted()
-        chunkSeqs.push(this.session.append('assistant/chunk', { turn, step, chunk }).seq)
-        assembler.push(chunk)
-      }
-      signal.throwIfAborted()
-      const finish = assembler.finish
-      if (finish.kind === 'error' || finish.kind === 'aborted') {
-        const action = await this.dispatch.waterfall(
-          'agent/request-error', {
-            turn,
-            step,
-            provider: request.provider,
-            failure: finish.failure,
-            retryPolicy: preparedCall?.retryPolicy,
-            signal,
-          },
-          () => Promise.resolve<RequestErrorAction>(undefined),
-        )
-        signal.throwIfAborted()
-        if (action?.kind !== 'retry') {
-          throw new LlmError(finish.failure.message, finish.failure.code, finish.failure)
-        }
-        continue
-      }
-
-      const message = createAssistantMessage({
-        content: assembler.blocks(),
-        source: {
-          provider: request.provider,
-          model: request.model,
-          ...assembler.replayState !== undefined ? { replayState: assembler.replayState } : {},
-        },
-      })
-      this.session.append(
-        'assistant/message',
-        {
-          turn,
-          step,
-          message,
-          ...assembler.usage === undefined ? {} : { usage: assembler.usage },
-        },
-        { surfaceOp: 'append', sourceEventSeqs: chunkSeqs },
-      )
-      if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
-
-      const toolCalls = message.content.filter(block => block.type === 'tool-call')
-      if (toolCalls.length === 0) return { kind: 'completed' }
-      const { concluded } = await executeToolCalls(
-        this.loopCtx, turn, step, toolCalls, signal,
-        context => this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context]),
-      )
-      return concluded ? { kind: 'completed' } : null
-    }
-  }
-
-  /**
-   * Compose one frozen request and bind it to the adapter registration that
-   * resolved its exact-model defaults.
-   */
-  private async buildRequest(
-    turn: number,
-    step: number,
-    tools: GenerateOptions['tools'] & object,
-    system: string,
-    boundaryMessages: Message[],
-    signal: AbortSignal,
-  ): Promise<{ request: GenerateOptions; preparedCall?: PreparedLlmCall }> {
-    const { session } = this
-
-    // A loop instance starts from its declared route, restoring only an explicit
-    // effort owned by that exact model. Later steps re-resolve marked defaults.
-    const persistedHeader = session.requestHeader()
-    const persistedConfig = persistedHeader?.config
-    const route = { provider: this.options.provider ?? '', model: this.options.model ?? '' }
-    const reasoningEffort = persistedConfig?.provider === route.provider
-      && persistedConfig.model === route.model
-      && persistedHeader?.adapterDefaults?.reasoningEffort !== true
-      ? persistedConfig.reasoningEffort
-      : undefined
-    const maxTokens = this.options.maxTokens
-    const seedConfig = deepFreeze(structuredClone(
-      this.requestHeaderLogged
-        // oxlint-disable-next-line typescript/no-non-null-assertion -- the instance logged the header it now folds
-        ? requestProposal(persistedHeader!)
-        : {
-          ...route,
-          ...reasoningEffort === undefined ? {} : { reasoningEffort },
-          ...maxTokens === undefined ? {} : { maxTokens },
-        },
-    ))
-    const proposedConfig = await this.dispatch.waterfall(
-      'agent/request', { turn, step, signal },
-      () => Promise.resolve(seedConfig),
-    )
-    signal.throwIfAborted()
-    if (!proposedConfig.provider || !proposedConfig.model) {
-      throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or supply both via the agent/request waterfall`)
-    }
-    let config: LlmCallConfig
-    let preparedCall: PreparedLlmCall | undefined
-    try {
-      preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal)
-      config = preparedCall.config
-    } catch (error: unknown) {
-      // Middleware may serve an unregistered route; terminal dispatch still requires an adapter.
-      if (!(error instanceof LlmError) || error.code !== 'NO_ADAPTER') throw error
-      config = proposedConfig
-    }
-    signal.throwIfAborted()
-
-    const header = canonicalHeader({
-      config,
-      ...preparedCall === undefined ? {} : { adapterDefaults: preparedCall.adapterDefaults },
-      ...system ? { system } : {},
-      ...tools.length > 0 ? { tools } : {},
-    })
-    const baseline = this.session.requestHeader()
-    if (!this.requestHeaderLogged) {
-      this.session.append('request/header', { header, reason: baseline === undefined ? 'initial' : 'resume' })
-      this.requestHeaderLogged = true
-    } else if (baseline === undefined || !headerEquals(baseline, header)) {
-      this.session.append('request/header', { header, reason: 'change' })
-    }
-
-    const contextWindow = preparedCall?.context?.contextWindow
-    const requestContext: RequestContext = {
-      provider: config.provider,
-      model: config.model,
-      ...contextWindow === undefined ? {} : { contextWindow },
-    }
-    const previousContext = session.requestContext()
-    if (previousContext?.provider !== requestContext.provider
-      || previousContext.model !== requestContext.model
-      || previousContext.contextWindow !== requestContext.contextWindow) {
-      session.append('request/context', requestContext)
-    }
-    signal.throwIfAborted()
-
-    const request = markAgentLoopRequest(deepFreeze({
-      ...header.config,
-      messages: boundaryMessages,
-      ...header.system !== undefined ? { system: header.system } : {},
-      ...header.tools !== undefined ? { tools: header.tools } : {},
-      sessionId: this.session.id,
+    const outcome = await this.turnRunner.runTurn({
+      agent: this,
+      turn,
+      step,
+      messages,
+      assembly,
       signal,
-    }))
-    return { request, ...preparedCall === undefined ? {} : { preparedCall } }
+      write: createTurnEventWriter(this.session, turn, step),
+    })
+    switch (outcome.kind) {
+      case 'completed':
+        return { kind: 'completed' }
+      case 'max-tokens':
+        return { kind: 'max-tokens' }
+      case 'continue':
+        return null
+      /* v8 ignore next 2 -- closed-union exhaustiveness guard */
+      default:
+        return assertNever(outcome, 'turn runner outcome')
+    }
   }
 }

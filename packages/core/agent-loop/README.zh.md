@@ -6,6 +6,8 @@ agent（智能体）的唯一具体实现插件和循环驱动器。其包内部
 
 这是 harness 中唯一包含具体循环逻辑的包。其他所有内容要么是抽象服务，要么是针对扩展点的插件：新行为应放入插件，而不是这里。
 
+步骤主体本身是一个 [turn runner](../turn-runner/README.md)：本包把自己的 react 循环注册为保留名 `dsh` 的 runner，并把每个打开的步骤交给该 agent 选定的 runner。
+
 ## 服务：`AgentLoop`（ctx 键：`agentLoop`）
 
 ### 公开 API
@@ -27,7 +29,7 @@ agent（智能体）的唯一具体实现插件和循环驱动器。其包内部
 
 ### 注入的服务
 
-`agents`、`sessions`、`llm`、`tools`、`systemPrompt`：全部 5 个接口服务。
+`agents`、`sessions`、`llm`、`tools`、`systemPrompt`：全部 5 个接口服务。`turnRunners` 以可选方式读取：组合了该注册表时，`dsh` runner 注册进去，所有选择都经它解析；没有它时直接使用内置 runner，选择其他任何名称都会被拒绝。
 
 ### 不变量配套入口
 
@@ -43,13 +45,14 @@ interface Config {
     provider?: string
     model?: string
     maxTokens?: number         // positive per-request output-token cap
+    turnRunner?: string        // registered runner name; defaults to 'dsh'
     resumeSessionId?: string   // load this persisted session instead of creating one
     cwd?: string               // optional workspace cwd for the fresh session
   }>
 }
 ```
 
-通过配置创建的 agent 会自动启动。模型调用同时需要 `provider` 和 `model`；`agent/request` 可以在分发前补齐缺失的这一对值。可选的正数 `maxTokens` 会为每次对话请求提供初始输出上限，并记录在请求 header 中。`maxParallelToolCalls` 限制每个 agent 针对并行安全调用使用的滚动池，默认值为 `10`；它同时也是 `agent-loop` Settings 段的全部内容，因此叠加在该条目之上的用户层无需重启即可限制下一组工具调用，而非正整数的值会在写入时被拒绝，而不是到那一组时才失败。`agents` 刻意不在该段中——它在服务启动时被消费一次，所以存储的改动只会看起来生效。`cwd` 仅应用于全新会话，而 `resumeSessionId` 保留持久化元数据。通过配置创建的 agent 使用部署 persona；编程式 setup 可以按 agent 遮蔽它。该插件为每个 agent 提供 `provider`、`model` 和 `cwd` 提示词变量；harness 身份与部署 persona 属于 `dsh-system-prompt`。
+通过配置创建的 agent 会自动启动。`turnRunner` 指定驱动每个步骤的 runner，默认为 `dsh`；未注册的名称会在启动时让该条目失败，而不是回落到默认值。模型调用同时需要 `provider` 和 `model`；`agent/request` 可以在分发前补齐缺失的这一对值。可选的正数 `maxTokens` 会为每次对话请求提供初始输出上限，并记录在请求 header 中。`maxParallelToolCalls` 限制每个 agent 针对并行安全调用使用的滚动池，默认值为 `10`；它同时也是 `agent-loop` Settings 段的全部内容，因此叠加在该条目之上的用户层无需重启即可限制下一组工具调用，而非正整数的值会在写入时被拒绝，而不是到那一组时才失败。`agents` 刻意不在该段中——它在服务启动时被消费一次，所以存储的改动只会看起来生效。`cwd` 仅应用于全新会话，而 `resumeSessionId` 保留持久化元数据。通过配置创建的 agent 使用部署 persona；编程式 setup 可以按 agent 遮蔽它。该插件为每个 agent 提供 `provider`、`model` 和 `cwd` 提示词变量；harness 身份与部署 persona 属于 `dsh-system-prompt`。
 
 ### 包内部具体驱动器
 
@@ -62,6 +65,8 @@ interface Config {
 ### 循环生命周期（`agent.ts`）
 
 驱动器在其整个生命周期内拥有一个 agent，并在 `ctx.agents.withInitiator(agent, ...)` 内运行。包私有的编排入口点会恢复确切的 Agent，一次性派生 `agent.session`，并让操作局部的辅助函数捕获它，而不是通过浅层接口继续传递具体驱动器或每次操作的 `Session`。如果显式 `Session` 正是辅助函数的实际接口，该辅助函数会保留它；创建、持久化加载、未发布 setup、服务、worker、进程、持久化和 wire 协议则继续保留各自的显式身份。[agent 服务](../agent/README.md#initiating-agent-scope)规定传播、teardown 和分离工作规则。
+
+驱动器打开轮次、领取并追加输入、打开步骤，然后带着该位置、已领取的消息、该步骤的装配结果、轮次信号和绑定该位置的写入器调用 `TurnRunner.runTurn()`。runner 回答 `completed`、`max-tokens` 或 `continue`；轮次结束的其他所有方式都留在驱动器手里。runner 在唯一的 create/resume 汇聚点从 `AgentOptions.turnRunner` 解析一次，并在 agent 生命周期内固定。
 
 每次提供方调用成功结束时，都会恰好追加一个 `assistant/message` 完成锚点，包括无内容调用和以 `max-tokens` 结束的调用。该锚点原样记录组装后的内容，在 `sourceEventSeqs` 中列出确切的分片 seq（流没有分片时为 `[]`），并在用量可用时包含用量；空内容不会进入派生消息历史。
 
@@ -131,4 +136,5 @@ interface Config {
 - **分类是一元的**：安全性取决于比较同级调用或资源的调用必须保持独占（参见[设计原理](../../../.agents/notes/implemented/feature/2026-07-10-parallel-tool-call-execution.md)）。
 - **配置 label 默认对应新会话**：省略 `sessionId` 时，每次启动都会创建新的 `${id}-session-<uuid>`；如需确切的恢复或创建行为，必须显式提供稳定的 `sessionId`，而 `resumeSessionId` 要求已有持久化历史。
 - **配置 agent 没有逐 agent persona 字段或 setup 钩子**：它们使用部署 persona；只有编程式 `ctx.agents.create()` / `resume()` 工厂选项支持带作用域的 persona／工具组合。
+- **外部 runner 不经过 harness 的策略平面**：sandbox、`tools/pre-execute` 与 plan 模式管控的是本包的工具流水线，而驱动自身产品的 runner 从不进入它（参见[接缝限制](../turn-runner/README.md#known-limitations-and-deferred-work)）。
 - **没有内置轮次预算**：工具调用或 steering 会让当前轮次继续；限制失控轮次的策略必须从既有生命周期扩展点（如 `agent/turn-stopping`）执行取消。
