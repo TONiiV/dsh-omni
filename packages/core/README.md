@@ -13,8 +13,9 @@ The session log, system-prompt assembly, tool registry, agent vocabulary, deploy
 | [`agent/`](agent/README.md) | Agent interface, registry, and event vocabulary | `ctx.agents` |
 | [`agent-default-model/`](agent-default-model/README.md) | Default model selection shared by Agent entry points | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.md) | Default concrete agent driver | `ctx.agentLoop` |
+| [`turn-runner/`](turn-runner/README.md) | Named-runner registry for whatever drives one step | `ctx.turnRunners` |
 
-`scope` supplies the shared scoping primitive. `agent` owns the public contract, while `agent-loop` is its default implementation; extension plugins depend on the seam so the driver remains swappable. `agent-default-model` owns the deployment selection an Agent entry point uses only when a session has no selection of its own.
+`scope` supplies the shared scoping primitive. `agent` owns the public contract, while `agent-loop` is its default implementation; extension plugins depend on the seam so the driver remains swappable. `agent-default-model` owns the deployment selection an Agent entry point uses only when a session has no selection of its own. `turn-runner` splits one level below the driver: `agent-loop` still owns turn and step boundaries and registers its own react loop as the reserved `dsh` runner, while a foreign agent product registers beside it and a session picks one with `AgentOptions.turnRunner`.
 
 Runnable compositions belong to [`examples/agent-spine-demo`](../examples/agent-spine-demo/README.md); this group owns only the swappable spine pieces.
 

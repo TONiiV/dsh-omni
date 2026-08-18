@@ -332,6 +332,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns live Agent handles, the create/resume factory seam, and process-local initiator propagation.',
   },
   {
+    key: 'turnRunners',
+    pkg: 'turn-runner',
+    title: 'Turn-runner registry',
+    mode: 'seam',
+    implementations: ['agent-loop'],
+    consumers: ['agent-loop'],
+    note: 'Named runners own one agent step; agent-loop registers its react loop as `dsh` and hands each open step to the selected runner.',
+  },
+  {
     key: 'agentDefaultModel',
     pkg: 'agent-default-model',
     title: 'Default Agent model selection',

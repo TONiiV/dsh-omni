@@ -1953,6 +1953,38 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'turnRunners',
+    summary: 'The named-runner registry.',
+    description: 'The named-runner registry. A deployment loads this service to make more than the built-in react loop selectable; `dsh-agent-loop` runs its own runner directly when no registry is loaded, so composing one is optional.',
+    methods: [
+      {
+        signature: 'register(name: string, runner: TurnRunner): () => void',
+        description: 'Register one runner under its name. Registration is effect-scoped and HMR safe; removal blocks later selections without disturbing agents already bound to the runner.',
+        parameters: [{ name: 'name', description: 'the selectable name, unique across registrations.' }, { name: 'runner', description: 'the trusted same-process implementation.' }],
+        returns: 'the exact Cordis effect disposer.',
+      },
+      {
+        signature: 'get(name: string): TurnRunner | undefined',
+        description: 'Look up a runner without requiring one.',
+        parameters: [{ name: 'name', description: 'the selected name.' }],
+        returns: 'the runner, or undefined when nothing is registered under that name.',
+      },
+      {
+        signature: 'names(): string[]',
+        description: 'List registered names in insertion order, for a picker that offers the deployment\'s runners before a session exists.',
+        parameters: [],
+        returns: 'the registered names.',
+      },
+      {
+        signature: 'resolve(name: string): TurnRunner',
+        description: 'Resolve a selection, refusing a name no provider registered. Selection is fixed for an agent\'s lifetime, so this is the point where a deployment\'s misconfiguration must surface.',
+        parameters: [{ name: 'name', description: 'the selected name.' }],
+        returns: 'the registered runner.',
+        throws: ['when no runner is registered under `name`.'],
+      },
+    ],
+  },
+  {
     key: 'typert',
     summary: 'Registry of generated schemas, package reflection, invocations, and Remote dependency providers.',
     description: 'Registry of generated schemas, package reflection, invocations, and Remote dependency providers.',
@@ -2644,7 +2676,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentOptions',
-    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    maxTokens?: number;\n}',
+    declaration: 'export interface AgentOptions {\n    provider?: string;\n    model?: string;\n    maxTokens?: number;\n    turnRunner?: string;\n}',
   },
   {
     name: 'AgentPreset',
@@ -4477,6 +4509,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TurnEndReasonMap',
     declaration: 'export interface TurnEndReasonMap {\n    completed: {\n        kind: \'completed\';\n    };\n    aborted: {\n        kind: \'aborted\';\n        reason: TurnEndCancelCause;\n    };\n    blocked: {\n        kind: \'blocked\';\n    };\n    error: {\n        kind: \'error\';\n        error: LlmFailure;\n    };\n    \'max-tokens\': {\n        kind: \'max-tokens\';\n    };\n    interrupted: {\n        kind: \'interrupted\';\n    };\n}',
+  },
+  {
+    name: 'TurnEventWriter',
+    declaration: 'export interface TurnEventWriter {\n    assistantMessage(data: Omit<SessionEventMap[\'assistant/message\'], \'turn\' | \'step\'>, sourceEventSeqs?: number[]): number;\n    toolCall(data: Omit<SessionEventMap[\'tool/call\'], \'turn\' | \'step\'>): number;\n    toolResult(data: Omit<SessionEventMap[\'tool/result\'], \'turn\' | \'step\'>, callSeq: number): number;\n}',
+  },
+  {
+    name: 'TurnRunner',
+    declaration: 'export interface TurnRunner {\n    runTurn(request: TurnRunnerRequest): Promise<TurnRunnerOutcome>;\n}',
+  },
+  {
+    name: 'TurnRunnerOutcome',
+    declaration: 'export type TurnRunnerOutcome = {\n    kind: \'completed\';\n} | {\n    kind: \'max-tokens\';\n} | {\n    kind: \'continue\';\n};',
+  },
+  {
+    name: 'TurnRunnerRequest',
+    declaration: 'export interface TurnRunnerRequest {\n    agent: Agent;\n    turn: number;\n    step: number;\n    messages: readonly UserMessage[];\n    assembly: PromptAssembly;\n    signal: AbortSignal;\n    write: TurnEventWriter;\n}',
   },
   {
     name: 'TypertCodec',

@@ -47,6 +47,7 @@ Here are some core packages that contribute to the Cordis tree.
 | [`core/tools`](subsystems/tools.md) | The scoped tool registry and guarded execution pipeline | `ctx.tools` |
 | [`core/agent`](subsystems/core.md) | The `Agent` interface, live registry, and `agent/*` events | `ctx.agents` |
 | [`core/agent-loop`](subsystems/core.md) | The default driver implementing that interface | `ctx.agentLoop` |
+| [`core/turn-runner`](../packages/core/turn-runner/README.md) | The registry of named runners that drive one step | `ctx.turnRunners` |
 | [`core/scope`](subsystems/scope.md) | The per-agent scoped-registration primitive | library, no key |
 | [`llm/llm`](subsystems/llm-streaming.md) | Message and stream vocabulary plus the adapter seam | `ctx.llm` |
 
@@ -73,8 +74,9 @@ turn/start
      step/start
      append entered messages as user/message
      derive model history from the log
-     agent/request -> llm/stream -> assistant/chunk* -> assistant/message
-     tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
+     hand the open step to the agent's turn runner; the default `dsh` runner:
+       agent/request -> llm/stream -> assistant/chunk* -> assistant/message
+       tool/call* -> tools/pre-execute -> tools/execute -> tools/post-execute -> tool/result*
      step/end
      tools owe another request, or next-step input arrived -> claim -> next step
   -> agent/turn-stopping
@@ -82,6 +84,8 @@ turn/end
 ```
 
 `turn/*`, `step/*`, `user/message`, `assistant/*`, and `tool/*` are durable session events; the rest are live extension points across three domains. `agent/pre-step`, `agent/request`, `llm/stream`, and the three `tools/*` events are waterfalls, whose listeners must call `next()` to delegate; `agent/turn-stopping` is serial and has no `next()`.
+
+`AgentOptions.turnRunner` chooses who runs the step body, resolved once at creation and fixed for the agent's lifetime. The driver keeps everything outside that body — the inbox, both boundaries, the single cancellation signal, and `turn/end` attribution — and allocates the turn and step numbers a runner is handed, so the numbering has exactly one writer. A runner that drives a foreign product appends its own `assistant/message` and `tool/result` through the position-bound writer and never reaches `ctx.llm` or the harness tool pipeline ([turn-runner seam](../packages/core/turn-runner/README.md)).
 
 Input reaches the driver through one inbox. Some messages wake it immediately; injected context waits in the inbox until another message does.
 
@@ -117,6 +121,7 @@ New behavior attaches to a documented extension point. Changing the loop itself 
 | Add filesystem access or policy | register a `ctx.fs` provider or listen to `fs/*` events |
 | Confine spawned processes | use a `ctx.sandbox` backend; consumers wrap argv before spawning |
 | Intercept a request, tool, or turn | use its `agent/*` or `tools/*` event; `agent/turn-stopping` stops a turn |
+| Run turns on another agent product | register a `ctx.turnRunners` provider; a session selects it with `AgentOptions.turnRunner` |
 | Add model-facing context | call `agent.inject()`; it lands in the next admitted request |
 | Add UI or editor integration | drive `ctx.agents` and render from `session/event` |
 | Add a Web Client Chat node | register a `ConversationNodeDefinition` + keyed renderer |
