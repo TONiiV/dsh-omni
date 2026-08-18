@@ -7,3 +7,4 @@ Packages bridging the harness to the MCP ecosystem.
 | Package | Role |
 |---|---|
 | [`mcp-client/`](mcp-client/README.md) | MCP client bridge that registers external server tools on `ctx.tools` |
+| [`mcp-server/`](mcp-server/README.md) | MCP server bridge that serves one agent's `ctx.tools` view to an external client |

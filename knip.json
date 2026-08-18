@@ -685,6 +685,15 @@
         "@modelcontextprotocol/server-filesystem"
       ]
     },
+    "packages/mcp/mcp-server": {
+      "entry": [
+        "tests/**/*.spec.ts"
+      ],
+      "project": [
+        "src/**/*.ts",
+        "tests/**/*.ts"
+      ]
+    },
     "packages/client/web": {
       "project": [
         "src/**/*.ts",
